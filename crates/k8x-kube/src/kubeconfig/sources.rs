@@ -71,6 +71,63 @@ const PROXY_ENV_NAMES: [&str; 4] = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "N
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
+/// `O_NONBLOCK` (S2): a FIFO or device swapped in for a kubeconfig must not
+/// hang the load at `open`. Values copied from `libc` 0.2 per target (`libc`
+/// is not a direct dependency and none may be added); targets not listed
+/// open without it (the post-open `is_file` check still refuses them).
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "riscv32",
+        target_arch = "riscv64",
+        target_arch = "powerpc",
+        target_arch = "powerpc64",
+        target_arch = "s390x",
+        target_arch = "loongarch64"
+    )
+))]
+const OPEN_NONBLOCK: i32 = 0o4000;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const OPEN_NONBLOCK: i32 = 0x4;
+#[cfg(all(
+    unix,
+    not(any(
+        all(
+            any(target_os = "linux", target_os = "android"),
+            any(
+                target_arch = "x86",
+                target_arch = "x86_64",
+                target_arch = "arm",
+                target_arch = "aarch64",
+                target_arch = "riscv32",
+                target_arch = "riscv64",
+                target_arch = "powerpc",
+                target_arch = "powerpc64",
+                target_arch = "s390x",
+                target_arch = "loongarch64"
+            )
+        ),
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))
+))]
+const OPEN_NONBLOCK: i32 = 0;
+
 /// Per-load caps. `Default` = the constants above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoadLimits {
@@ -502,15 +559,17 @@ fn canonical_or_lexical(p: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Canonical form of a file reference of an extra file when it is inside
+/// the file's directory and an allowed path, else `None`.
+fn contained_reference(canon_dir: Option<&Path>, reference: &str) -> Option<PathBuf> {
+    let dir = canon_dir?;
+    let r = canonical_or_lexical(Path::new(reference))?;
+    (r.starts_with(dir) && path_ok(&r)).then_some(r)
+}
+
 /// A file reference of an extra file: inside its directory, allowed path.
 fn reference_ok(canon_dir: Option<&Path>, reference: &str) -> bool {
-    let Some(dir) = canon_dir else {
-        return false;
-    };
-    match canonical_or_lexical(Path::new(reference)) {
-        Some(r) => r.starts_with(dir) && path_ok(&r),
-        None => false,
-    }
+    contained_reference(canon_dir, reference).is_some()
 }
 
 /// A program of an extra file: a bare name for PATH lookup, or an absolute
@@ -588,6 +647,18 @@ fn io_status(e: &std::io::Error) -> SourceStatus {
     }
 }
 
+/// Open read-only; on unix with `O_NONBLOCK` so a FIFO never blocks (S2).
+fn open_for_read(path: &Path) -> std::io::Result<File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(OPEN_NONBLOCK);
+    }
+    opts.open(path)
+}
+
 /// Read one file within the per-file and global caps. `lstat` = the
 /// no-follow metadata a folder child was classified with (it must be the
 /// object that gets opened).
@@ -609,10 +680,17 @@ fn read_file_capped(
     if budget.bytes.saturating_add(md.len()) > budget.limits.max_bytes {
         return Err(SourceStatus::OverLimit);
     }
-    let file = File::open(path).map_err(|e| io_status(&e))?;
+    let file = open_for_read(path).map_err(|e| io_status(&e))?;
     let fmd = file.metadata().map_err(|_| SourceStatus::Unreadable)?;
     if !fmd.is_file() {
         return Err(SourceStatus::NotRegularFile);
+    }
+    // S6: the size of the object actually opened, not of the path.
+    if fmd.len() > SOURCE_FILE_MAX_BYTES {
+        return Err(SourceStatus::TooLarge);
+    }
+    if budget.bytes.saturating_add(fmd.len()) > budget.limits.max_bytes {
+        return Err(SourceStatus::OverLimit);
     }
     #[cfg(unix)]
     {
@@ -650,6 +728,103 @@ fn read_file_capped(
     budget.files += 1;
     budget.bytes = budget.bytes.saturating_add(len);
     Ok(buf)
+}
+
+/// Bytes of a contained reference (S1): a regular, non-link file read through
+/// the capped reader, bound to the object checked, still canonical after.
+fn read_reference(canon: &Path, budget: &mut Budget) -> Option<Vec<u8>> {
+    let l = fs::symlink_metadata(canon).ok()?;
+    if is_link_like(&l) || !l.is_file() {
+        return None;
+    }
+    let bytes = read_file_capped(canon, budget, Some(&l)).ok()?;
+    (fs::canonicalize(canon).ok()?.as_path() == canon).then_some(bytes)
+}
+
+const B64: [u8; 64] = *b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// RFC 4648 standard base64 with padding (what kube-client decodes).
+fn base64_standard(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk.first().copied().unwrap_or(0);
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        let sextets = [
+            b0 >> 2,
+            ((b0 & 0x03) << 4) | (b1 >> 4),
+            ((b1 & 0x0f) << 2) | (b2 >> 6),
+            b2 & 0x3f,
+        ];
+        let keep = chunk.len() + 1;
+        for (i, x) in sextets.into_iter().enumerate() {
+            out.push(if i < keep {
+                char::from(B64[usize::from(x)])
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// S1: contained references of an extra file reach kube-client as the bytes
+/// read at load (`*-data`, which kube-client prefers over the path) plus the
+/// canonical path that passed containment; `tokenFile` as the canonical path
+/// only (kube-client re-reads it: design §4 T13 residual). References that
+/// fail containment stay as written so [`refusal`] reports them.
+fn pin_references(kc: &mut Kubeconfig, canon_dir: Option<&Path>, budget: &mut Budget) {
+    for named in &mut kc.clusters {
+        let Some(c) = &mut named.cluster else {
+            continue;
+        };
+        if let Some(canon) = c
+            .certificate_authority
+            .as_deref()
+            .and_then(|p| contained_reference(canon_dir, p))
+            && let Some(text) = canon.to_str()
+        {
+            if c.certificate_authority_data.is_none() {
+                c.certificate_authority_data = read_reference(&canon, budget).map(|b| base64_standard(&b));
+            }
+            c.certificate_authority = Some(text.to_owned());
+        }
+    }
+    for named in &mut kc.auth_infos {
+        let Some(a) = &mut named.auth_info else {
+            continue;
+        };
+        if let Some(canon) = a
+            .client_certificate
+            .as_deref()
+            .and_then(|p| contained_reference(canon_dir, p))
+            && let Some(text) = canon.to_str()
+        {
+            if a.client_certificate_data.is_none() {
+                a.client_certificate_data = read_reference(&canon, budget).map(|b| base64_standard(&b));
+            }
+            a.client_certificate = Some(text.to_owned());
+        }
+        if let Some(canon) = a
+            .client_key
+            .as_deref()
+            .and_then(|p| contained_reference(canon_dir, p))
+            && let Some(text) = canon.to_str()
+        {
+            if a.client_key_data.is_none() {
+                a.client_key_data = read_reference(&canon, budget).map(|b| base64_standard(&b).into());
+            }
+            a.client_key = Some(text.to_owned());
+        }
+        if let Some(canon) = a
+            .token_file
+            .as_deref()
+            .and_then(|p| contained_reference(canon_dir, p))
+            && let Some(text) = canon.to_str()
+        {
+            a.token_file = Some(text.to_owned());
+        }
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -762,11 +937,11 @@ fn remap(kc: &mut Kubeconfig, dir: &Path, base: bool) {
 // Program / flag facts
 // ---------------------------------------------------------------------------
 
-/// Last path component, control chars dropped, capped.
+/// Last path component, control / bidi / zero-width chars dropped, capped (S3).
 fn basename(command: &str) -> String {
     let last = command.rsplit(['/', '\\']).next().unwrap_or(command);
     last.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !invisible(*c))
         .take(PROGRAM_NAME_MAX_CHARS)
         .collect()
 }
@@ -811,14 +986,23 @@ fn programs_of(a: &AuthInfo) -> Vec<ProgramInfo> {
     if let Some(exec) = &a.exec
         && let Some(cmd) = exec.command.as_deref()
     {
+        // S3: only names of the allowed charset, capped in length and count
+        // (a name failing the charset already makes the context unavailable).
         let mut env_names: Vec<String> = exec
             .env
             .iter()
             .flatten()
-            .filter_map(|e| e.get("name").cloned())
+            .filter_map(|e| e.get("name"))
+            .filter(|n| {
+                !n.is_empty()
+                    && n.len() <= PROGRAM_DETAIL_MAX_CHARS
+                    && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            .cloned()
             .collect();
         env_names.sort();
         env_names.dedup();
+        env_names.truncate(PROGRAM_DETAIL_MAX_ARGS);
         let name = basename(cmd);
         out.push(ProgramInfo {
             interpreter: is_shell_or_interpreter(&name),
@@ -834,7 +1018,7 @@ fn programs_of(a: &AuthInfo) -> Vec<ProgramInfo> {
             .auth_provider
             .as_ref()
             .and_then(|p| p.config.get("cmd-args"))
-            .map_or(0, |s| s.split_whitespace().count());
+            .map_or(0, |s| s.trim().split(' ').count());
         out.push(ProgramInfo {
             interpreter: is_shell_or_interpreter(&name),
             name,
@@ -891,6 +1075,7 @@ pub fn exec_env_allowed(name: &str, value: &str, proxy_url: Option<&str>) -> boo
     }
     if up == "KUBECONFIG"
         || up == "KUBE_EDITOR"
+        || up == "KUBERNETES_EXEC_INFO"
         || up.starts_with("KUBECTL_")
         || up.starts_with("CLOUDSDK_PYTHON")
         || up == "GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES"
@@ -963,6 +1148,13 @@ fn refusal(
         refs.extend(a.token_file.as_deref());
     }
     if refs.iter().any(|r| !reference_ok(canon_dir, r)) {
+        return Some(UnavailableReason::FileReferenceNotAllowed);
+    }
+    // S4: kube-client's oidc refresh reads this CA file; never contained-checked.
+    if user
+        .and_then(|a| a.auth_provider.as_ref())
+        .is_some_and(|p| p.config.contains_key("idp-certificate-authority"))
+    {
         return Some(UnavailableReason::FileReferenceNotAllowed);
     }
     let a = user?;
@@ -1068,6 +1260,9 @@ impl Loader<'_> {
                     Some(mut kc) => {
                         let dir = shown_path.parent().unwrap_or_else(|| Path::new(""));
                         remap(&mut kc, dir, origin == SourceOrigin::Base);
+                        if origin == SourceOrigin::Extra {
+                            pin_references(&mut kc, canon_dir.as_deref(), &mut self.budget);
+                        }
                         report.contexts = kc.contexts.len();
                         report.trusted = trusted;
                         let file_idx = self.sources.get(src_idx).map_or(0, |s| s.files.len());
@@ -1437,6 +1632,8 @@ impl MergedKubeconfig {
             }
             programs.sort_by(|a, b| a.name.cmp(&b.name));
             programs.dedup();
+            programs.truncate(PROGRAM_DETAIL_MAX_PROGRAMS);
+            runs.truncate(PROGRAM_DETAIL_MAX_PROGRAMS);
             let flags: BTreeSet<ContextFlag> = file
                 .kc
                 .clusters
@@ -1676,7 +1873,14 @@ fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
-            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{E0000}'..='\u{E007F}'
         )
 }
 
@@ -1951,6 +2155,38 @@ mod tests {
             assert!(!env_value_ok(bad), "{bad}");
         }
         assert!(env_value_ok("prod"));
+    }
+
+    #[test]
+    fn base64_matches_rfc4648_vectors() {
+        for (raw, enc) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64_standard(raw.as_bytes()), enc, "{raw}");
+        }
+        assert_eq!(base64_standard(&[0xfb, 0xff]), "+/8=");
+    }
+
+    #[test]
+    fn invisible_covers_format_and_tag_chars() {
+        for c in [
+            '\u{00AD}',
+            '\u{061C}',
+            '\u{2028}',
+            '\u{2062}',
+            '\u{E0041}',
+            '\u{202E}',
+        ] {
+            assert!(invisible(c), "{c:?}");
+        }
+        assert!(!invisible('a'));
+        assert_eq!(basename("/x/k\u{200B}ube\u{E0041}ctl"), "kubectl");
     }
 
     #[test]
