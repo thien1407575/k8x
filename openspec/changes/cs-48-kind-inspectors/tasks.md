@@ -61,12 +61,12 @@ Allowed files:
 - `ui/src/components/inspector/ObjectInspector.cs48.test.tsx` (NEW, implementer-owned)
 
 Tasks:
-- [ ] 3.1 Model ids per `inspectorModel.cs48.test.ts`.
-- [ ] 3.2 Four icons, `currentColor`, same viewBox and stroke rules as the CS-38 set.
-- [ ] 3.3 Node: badge, banner "Scheduling disabled" when cordoned, icon actions through the existing dialogs (#50). Safe cluster and access denial disable them with the reason; Delete stays in ⋯ with #51.
-- [ ] 3.4 Namespace: `use-namespace` icon dispatches `workbench.switchNamespace` (from a cluster-scoped inspector this opens the pinned Pods tab, design §5); no "current scope" indicator; never calls a mutation (#55: allowed on safe clusters).
-- [ ] 3.5 Event: `event-object` block with the Object link.
-- [ ] 3.6 Implementer-owned tests: (a) cordon icon dispatches `resource.cordon` and opens the existing dialog; (b) safe cluster disables cordon/drain with the reason; (c) `use-namespace` dispatches `workbench.switchNamespace` with the name, no IPC mutation; (d) `NodePods` makes one `listResourceTable` call per identity, with forbidden and empty states.
+- [x] 3.1 Model ids per `inspectorModel.cs48.test.ts`.
+- [x] 3.2 Four icons, `currentColor`, same viewBox and stroke rules as the CS-38 set.
+- [x] 3.3 Node: badge, banner "Scheduling disabled" when cordoned, icon actions through the existing dialogs (#50). Safe cluster and access denial disable them with the reason; Delete stays in ⋯ with #51.
+- [x] 3.4 Namespace: `use-namespace` icon dispatches `workbench.switchNamespace` (from a cluster-scoped inspector this opens the pinned Pods tab, design §5); no "current scope" indicator; never calls a mutation (#55: allowed on safe clusters).
+- [x] 3.5 Event: `event-object` block with the Object link.
+- [x] 3.6 Implementer-owned tests: (a) cordon icon dispatches `resource.cordon` and opens the existing dialog; (b) safe cluster disables cordon/drain with the reason; (c) `use-namespace` dispatches `workbench.switchNamespace` with the name, no IPC mutation; (d) `NodePods` makes one `listResourceTable` call per identity, with forbidden and empty states.
 
 Checks: `just ui-check`, `just guard`. DoD: `inspectorModel.cs48.test.ts` and `kindBlocks.storage.test.ts` fully green; `git diff --stat` only Allowed files.
 
