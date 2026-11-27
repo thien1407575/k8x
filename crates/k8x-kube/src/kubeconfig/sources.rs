@@ -2357,12 +2357,13 @@ mod tests {
     fn n2_many_references_to_one_file_cost_one_read() {
         let dir = std::env::temp_dir().join(format!("k8x-cs36-unit-n2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        if fs::create_dir_all(&dir).is_err() || fs::write(dir.join("ca.crt"), "CA").is_err() {
-            panic!("test-only: scratch setup");
-        }
-        let Ok(canon_dir) = fs::canonicalize(&dir) else {
-            panic!("test-only: canonicalize");
-        };
+        assert!(
+            fs::create_dir_all(&dir).is_ok() && fs::write(dir.join("ca.crt"), "CA").is_ok(),
+            "test-only: scratch setup"
+        );
+        let canon_dir = fs::canonicalize(&dir);
+        assert!(canon_dir.is_ok(), "test-only: canonicalize");
+        let canon_dir = canon_dir.unwrap_or_default();
         let ca = dir.join("ca.crt");
         let mut text = String::from(
             "clusters:
@@ -2414,9 +2415,7 @@ mod tests {
     fn n6_open_for_read_of_a_fifo_without_a_writer_returns_promptly() {
         let dir = std::env::temp_dir().join(format!("k8x-cs36-unit-n6-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        if fs::create_dir_all(&dir).is_err() {
-            panic!("test-only: scratch setup");
-        }
+        assert!(fs::create_dir_all(&dir).is_ok(), "test-only: scratch setup");
         let fifo = dir.join("pipe");
         let made = std::process::Command::new("mkfifo")
             .arg(&fifo)
