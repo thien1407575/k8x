@@ -1,0 +1,43 @@
+# EVD-cs-47-workload-inspector-3 — slice 47-3 list Health column + Topology overlay (UI lane)
+# Captured: 2026-11-27 · Windows 11 · branch ai/cc/cs-47-workload-inspector
+# NOTE: evidence GUI hoãn đến demo đầu tiên (DECISIONS #32); đây là output test/guard thật.
+
+$ pnpm -C ui exec vitest run src/components/ResourceTable.workloadHealth.test.tsx src/components/topology/TopologyPanel.health.test.tsx
+ Test Files  2 passed (2)
+      Tests  14 passed (14)
+(red commit 109b1160: ResourceTable.workloadHealth 4/6 failed (no Health column), TopologyPanel.health 6/7 failed (no overlay);
+ b and e passed before the change by design - they guard "no events call for Pods" and "prefs hide the column".)
+
+$ just ui-check   # tsc --noEmit + eslint . + vitest (full suite)
+ Test Files  466 passed (466)
+      Tests  4795 passed (4795)
+tsc --noEmit: OK · eslint .: OK
+
+$ BASE_REF=165d7f99 just guard
+zone-guard: branch=ai/cc/cs-47-workload-inspector base=165d7f99 changed=25 zoneA=0 zoneB=0
+test-integrity: OK
+
+Rebase check (design-review C3): `git log HEAD..ai/cc/p1-integration -- ResourceTable.tsx TopologyPanel.tsx` is empty -> no rebase needed; edits are additive.
+
+Covered by tests: 3.1 (a) Degraded for 1/3, Warnings chip for a Healthy row with only an event, Unavailable, icon + text;
+(c) sort by Health asc = gone, web, api, db and desc = api, db, web, gone (TONE_RANK, tie-break name); (e) saved column prefs hide the
+column; default order puts Health before Age. 3.2 (d) rejected events read: rows + Ready-based health stay, no alert.
+(b) Pods list: 0 events calls, no Health column. (g) auto-paged next page: still one events call.
+3.3/3.4(d) TopologyPanel: Deployment node aria-label "warn" when the pod graph is ok but a Warning event exists (also via an owned pod);
+rootHealth err -> bad; rootHealth ok never improves a bad node; failed events read leaves the graph; graph with no workload node: 0 events calls.
+
+Decisions / notes:
+- Health is a synthetic column inserted into the TableState seen by ResourceTable (not `extraColumns`, C3): column prefs, wide toggle,
+  filter and header sort use the same index logic. For Job/CronJob (CS-35-9 curated defaults) the Health index is appended to the curated
+  set, still hideable. Saved prefs that predate this change keep their explicit `visible` list, so Health stays hidden there until enabled.
+- Events refetch tick bumps only when a first page lands after the mount page (poll / refresh / reload / filter change), never per `next` page.
+- Integrity-ack (commit 791036e7): ResourceTable.test.tsx (2 assertions) and ResourceTable.rowaction.test.tsx (1) list the exact
+  column set of a Deployments table; each now includes "Health" before "Age". Intent unchanged.
+- ObjectInspector.tsx (not in the 47-3 Allowed list; covered by the 47-2 allowance "rootHealth into the existing topology prop", which 47-2 had
+  not yet done): two additive `rootHealth={...}` props on the TopologyPanel mounts, id `${root.kind}/${root.name}` (topology node id format).
+- demoMatrix.ts: no edit needed (demo Warning events already carry `deployment/payments-gateway` and `statefulset/payments-db`).
+- Test-harness note: in TopologyPanel.health.test.tsx the mock reset is `afterEach` (as in useWarningEvents.test.tsx). With `beforeEach(mockReset)`
+  vitest 3.2 reported the mock's rejected promise as an "Unknown Error" after the test body in the failing-events case; the hook itself
+  was verified fail-soft (a probe component reached status "error" with no uncaught error once the reset moved to afterEach).
+
+manual check needed: Health chip visual (icon + text + tone) in the real list and the overlay colour on the real Topology graph; GUI evidence deferred (#32).

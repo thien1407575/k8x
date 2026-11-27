@@ -58,10 +58,10 @@ Allowed files:
 - `ui/src/lib/mock/demoMatrix.ts` (only if the demo Warning events lack a matching `Object` cell for `payments-gateway` (Deployment) / `payments-db` (StatefulSet); fixture rows only)
 
 Tasks:
-- [ ] 3.1 Health column: chip icon + text + tone, sortable by `TONE_RANK`, absent for other kinds, hidden by the existing column controls like any column.
-- [ ] 3.2 A failed events read leaves the list unchanged (no error banner).
-- [ ] 3.3 `TopologyPanel`: overlay Deployment/StatefulSet/DaemonSet/Job/CronJob nodes; inspector passes `rootHealth`; the node `aria-label` reflects the overlaid health.
-- [ ] 3.4 Tests: (a) Deployments list shows Degraded for 1/3 and a Warnings chip when only an event exists; (b) Pods list makes no events call; (c) sort by Health puts Unavailable/Degraded first; (d) Topology Deployment node `warn` when the pod graph is `ok` but an event exists; never improves a `bad` node.
+- [x] 3.1 Health column: chip icon + text + tone, sortable by `TONE_RANK`, absent for other kinds, hidden by the existing column controls like any column.
+- [x] 3.2 A failed events read leaves the list unchanged (no error banner).
+- [x] 3.3 `TopologyPanel`: overlay Deployment/StatefulSet/DaemonSet/Job/CronJob nodes; inspector passes `rootHealth`; the node `aria-label` reflects the overlaid health.
+- [x] 3.4 Tests (evidence: `evidence/EVD-cs-47-workload-inspector-3.txt`): (a) Deployments list shows Degraded for 1/3 and a Warnings chip when only an event exists; (b) Pods list makes no events call; (c) sort by Health puts Unavailable/Degraded first; (d) Topology Deployment node `warn` when the pod graph is `ok` but an event exists; never improves a `bad` node.
 
 Checks: `just ui-check`, `just guard`. DoD: tests green; existing `ResourceTable.*` and `TopologyPanel.*` tests green or listed under Integrity-ack.
 
