@@ -62,3 +62,10 @@ f05c24e amends only the 36-3 UI wiring (ui-ux.md, tasks.md, feature.md), per the
 - The CS-52 modal size and `selectSection` are reused.
 
 design.md §2-§3/§7, the IPC surface, the trust rules and slices 36-1/36-2/36-4 are unchanged, so no security re-review is needed. Both choices (the section placement and the label) are accepted. CLUSTERS_EMPTY stays as it is; re-pointing it is a follow-up after 36-3. The approval is re-bound to f05c24e.
+
+## Re-approval after Zone A 36-1b..36-1d (Opus, 2026-11-27, DECISIONS #52)
+
+Delta `f05c24e1..72ec7da2` on design.md (16 lines) and specs/kubeconfig-sources/spec.md (2 lines): the field is spelled `tokenFile` (the kube-client key) instead of `token-file`; the `FileReport.programs` comment says programs merge on (name, absolute), per 36-1d P3; the `ConnectBlock` conversion comment changed; the §3.3 and §3.4 wording on remap and containment changed; the T12 and T13 residual text was extended. Fable already reviewed each of these changes (security-review-36-1b/1c/1d.md). The IPC surface, frozen types, trust rules and slice plan for 36-2..36-4 did not change. The design stays approved. The 36-1d conditions bind 36-2 and 36-3, as listed in jobs.tsv.
+
+VERDICT: APPROVED
+Reviewed-Commit: 72ec7da280c4f53c58e7a076b440666f48a32ec1
