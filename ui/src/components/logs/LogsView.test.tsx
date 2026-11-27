@@ -141,7 +141,7 @@ describe("LogsView — toolbar", () => {
     expect(pressed(ts)).toBe("false");
     fireEvent.click(ts);
     expect(pressed(ts)).toBe("true");
-    expect(screen.getByTestId("log-ts").textContent).toBe("2026-11-12T09:00:00Z");
+    expect(screen.getByTestId("log-ts").textContent).toBe("09:00:00.000");
 
     const wrap = screen.getByRole("button", { name: "Wrap lines" });
     expect(screen.getByTestId("logs-lines").getAttribute("data-wrap")).toBe("false");

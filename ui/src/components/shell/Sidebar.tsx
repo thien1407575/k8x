@@ -57,7 +57,7 @@ export type SidebarProps = {
    * (expanded sidebar only). `buildNavTree` stays frozen; absent prop =
    * exactly the previous DOM. Click / Enter call `helm.onOpen()`.
    */
-  helm?: { active: boolean; onOpen: () => void };
+  helm?: { active: boolean; onOpen: (opts?: { newTab?: boolean }) => void };
   /**
    * CS-H9 (D2): width in px of the EXPANDED sidebar (inline style; the
    * collapsed rail ignores it). Absent prop = exactly the previous DOM.
@@ -286,8 +286,18 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
             title="Helm releases"
             onClick={(e) => {
               e.stopPropagation();
+              // Middle-click is handled by onAuxClick (never open twice).
+              if (e.button === 1) return;
               setFocusId(HELM_ID);
-              helm.onOpen();
+              // CS-53: Ctrl/Cmd+click always opens a NEW Helm tab.
+              if (e.ctrlKey || e.metaKey) helm.onOpen({ newTab: true });
+              else helm.onOpen();
+            }}
+            onAuxClick={(e) => {
+              if (e.button !== 1) return;
+              e.stopPropagation();
+              setFocusId(HELM_ID);
+              helm.onOpen({ newTab: true });
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
@@ -307,7 +317,8 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
                 : "border-l-2 border-transparent text-fg hover:bg-panel"
             }`}
           >
-            <span className="truncate">Helm</span>
+            <Icon name="chevron-right" className="shrink-0 text-faint" />
+            <span className="truncate">Helm releases</span>
           </li>
         )}
       </ul>
