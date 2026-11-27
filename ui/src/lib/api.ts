@@ -1975,3 +1975,115 @@ export async function helmMutationExecute(
   }
   return unwrap(commands.helmMutationExecute(clusterId, confirmId, typedName));
 }
+
+// ---------------------------------------------------------------------------
+// CS-36 36-3 — kubeconfig sources (openspec/changes/cs-36-kubeconfig-import/
+// design.md §7). Every command returns the whole view; paths and digests are
+// opaque to the adapter (Rust validates). Separate import block on purpose.
+// ---------------------------------------------------------------------------
+
+import type {
+  KubeconfigSourcesView_Serialize,
+  ProgramDetails as ProgramDetails_,
+  SourceKindArg,
+} from "./bindings";
+
+export type KubeconfigSourcesView = KubeconfigSourcesView_Serialize;
+export type ProgramDetails = ProgramDetails_;
+export type { SourceKindArg };
+
+/** Mock mode keeps the added sources in memory so the UI can be exercised without a backend. */
+const mockKubeconfigSources: { kind: SourceKindArg; path: string }[] = [];
+
+function mockKubeconfigView(): KubeconfigSourcesView {
+  return {
+    sources: mockKubeconfigSources.map((s) => ({ ...s })),
+    reports: mockKubeconfigSources.map((s) => ({
+      origin: "extra",
+      kind: s.kind,
+      path: s.path,
+      status: "ok",
+      files:
+        s.kind === "file"
+          ? []
+          : [
+              {
+                path: `${s.path}/mock.yaml`,
+                status: "ok",
+                contexts: 1,
+                digest: null,
+                runsPrograms: [],
+                flags: [],
+                needsTrust: false,
+                trusted: false,
+                inTerminal: true,
+                programs: [],
+                trustKey: null,
+              },
+            ],
+      truncated: false,
+    })),
+    contextMeta: [],
+    shadowed: [],
+    writable: true,
+    terminalDropped: 0,
+  };
+}
+
+/** Sources, per-file reports, trust and shadowing facts (reads the files again). */
+export async function getKubeconfigSources(): Promise<KubeconfigSourcesView> {
+  if (isMockMode()) return mockKubeconfigView();
+  return unwrap(commands.kubeconfigSourcesGet());
+}
+
+/** Add a file or folder source; rejects with the typed `IpcError` of a refusal. */
+export async function addKubeconfigSource(kind: SourceKindArg, path: string): Promise<KubeconfigSourcesView> {
+  if (isMockMode()) {
+    if (mockKubeconfigSources.some((s) => s.kind === kind && s.path === path)) {
+      throw { kind: "invalid", message: "Already added." } satisfies IpcError;
+    }
+    mockKubeconfigSources.push({ kind, path });
+    return mockKubeconfigView();
+  }
+  return unwrap(commands.kubeconfigSourceAdd(kind, path));
+}
+
+/** Forget a source (the file is never touched). */
+export async function removeKubeconfigSource(kind: SourceKindArg, path: string): Promise<KubeconfigSourcesView> {
+  if (isMockMode()) {
+    const at = mockKubeconfigSources.findIndex((s) => s.kind === kind && s.path === path);
+    if (at >= 0) mockKubeconfigSources.splice(at, 1);
+    return mockKubeconfigView();
+  }
+  return unwrap(commands.kubeconfigSourceRemove(kind, path));
+}
+
+/** Trust one file, bound to the digest the owner was shown. */
+export async function trustKubeconfigSource(path: string, digest: string): Promise<KubeconfigSourcesView> {
+  if (isMockMode()) {
+    void path;
+    void digest;
+    return mockKubeconfigView();
+  }
+  return unwrap(commands.kubeconfigSourceTrust(path, digest));
+}
+
+/** Revoke trust by the report's `trustKey` (never a display path). */
+export async function untrustKubeconfigSource(
+  trustKey: string,
+): Promise<{ view: KubeconfigSourcesView; removed: boolean }> {
+  if (isMockMode()) {
+    void trustKey;
+    return { view: mockKubeconfigView(), removed: false };
+  }
+  return unwrap(commands.kubeconfigSourceUntrust(trustKey));
+}
+
+/** OQ-13: full program paths and arguments of one file, bound to the shown digest. */
+export async function kubeconfigSourceProgramDetail(path: string, digest: string): Promise<ProgramDetails> {
+  if (isMockMode()) {
+    void path;
+    return { digest, programs: [], truncated: false };
+  }
+  return unwrap(commands.kubeconfigSourceProgramDetail(path, digest));
+}
