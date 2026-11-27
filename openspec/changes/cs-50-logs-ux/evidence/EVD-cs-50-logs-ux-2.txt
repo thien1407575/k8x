@@ -1,0 +1,23 @@
+# EVD-cs-50-logs-ux-2 — slice 50-2 (LogsView level column, readable log-ts, logs-target header)
+# Captured: 2026-11-27 · Windows 11 · branch ai/cc/cs-50-logs-ux
+
+$ just ui-check
+ Test Files  2 failed | 456 passed (458)
+      Tests  3 failed | 4729 passed (4732)
+
+Failing (3):
+ - LogsView.cs50.test.tsx > Load older is an icon          (slice 50-3, still red by design)
+ - LogsView.cs50.test.tsx > previous container banner      (slice 50-3, still red by design)
+ - LogsView.test.tsx:144 > timestamps and wrap are display toggles
+     expected '09:00:00.000' to be '2026-11-12T09:00:00Z'
+
+Green now (slice 50-2 acceptance): level colour (2 tests + search-in-coloured-line),
+readable timestamps, target header / no text-2xs.
+
+Integrity-ack (exact, not edited): components/logs/LogsView.test.tsx:144 asserts the raw
+RFC 3339 log-ts text; the spec (design §3/§4) changes it to the short UTC form with the raw
+value in the title tooltip.
+
+$ BASE_REF=f2ea2430 just guard
+zone-guard: changed=6 zoneA=0 zoneB=0
+test-integrity: OK

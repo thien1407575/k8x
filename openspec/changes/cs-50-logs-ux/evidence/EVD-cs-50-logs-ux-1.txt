@@ -1,0 +1,22 @@
+# EVD-cs-50-logs-ux-1 — slice 50-1 (level.ts, timestamp.ts, Icon.tsx)
+# Captured: 2026-11-27 · Windows 11 · branch ai/cc/cs-50-logs-ux
+
+$ just ui-check
+ Test Files  1 failed | 457 passed (458)
+      Tests  6 failed | 4726 passed (4732)
+
+Only failing file: src/components/logs/LogsView.cs50.test.tsx (slices 50-2/50-3, still red by design):
+ - level colour: colours the message of an error line only
+ - level colour: tags each recognised line with data-level
+ - Load older is an icon
+ - previous container banner
+ - readable timestamps
+ - target and labels at full size
+
+Green (slice 50-1 acceptance): src/lib/logs/level.test.ts, src/lib/logs/timestamp.test.ts,
+src/components/icons/Icon.cs38.test.tsx (+ all other icon tests).
+Rendered Follow button now shows the redrawn glyph: <path d="M4.5 3.5v9l6.5-4.5z M13 3.5v9">.
+
+Integrity-ack: none needed. Icon.cs38.test.tsx already compares the cs-38 tail as a set
+(I-2/I-4), so appending "load-older" at the END of ICON_NAMES passes without any test edit.
+The Follow test in LogsView.cs50 and the full ui-check tsc/eslint stages passed.
