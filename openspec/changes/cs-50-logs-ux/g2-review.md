@@ -17,3 +17,7 @@ Reviewed commit: 81505fd8 (branch `ai/cc/cs-50-logs-ux`, p1-integration merged).
 - NIT -> CS-H2: `formatLogTs(line.ts)` is called twice per row render (short and title); compute once.
 - LOW -> CS-H2: tasks 3.2 says Follow pressed state is visible via toggle style, but design §6 (G1 fix) drops the tint; only `aria-pressed` and the glyph show state. Accepted deviation (Q6 shared-chrome follow-up).
 - LOW -> CS-H2: `ss > 60` accepts seconds 60 (leap second) and prints `:60`; harmless.
+
+## Fix round (Opus, 2026-11-27)
+- HIGH closed: pre-approved integrity-ack applied — `LogsView.test.tsx:144` expects short form `09:00:00.000` (design §64 / tasks.md:39). `vitest src/components/logs/` 30/30 pass; rest of ui-check unchanged from review run (4772 pass, only this test failed).
+- **Verdict: APPROVED** (MED/LOW/NIT -> CS-H2).
