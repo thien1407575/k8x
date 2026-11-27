@@ -78,6 +78,8 @@ import SecretSection from "./SecretSection";
 import ServicePortPopover, { servicePortDescription, type ServicePortChoice } from "../../portForward/ServicePortPopover";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
 import ServiceEndpointsSection from "./ServiceEndpointsSection";
+import KindBlocks from "./KindBlocks";
+import type { KindBlock } from "../../../lib/inspect/kindBlocks";
 
 export type LoadObjectView = (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
 
@@ -127,6 +129,8 @@ export type ObjectBodyProps = {
   frame?: ObjectBodyFrame;
   /** CS-34-5b: `inspector.serviceEndpoints` — frame mode, Services only; default true. */
   serviceEndpoints?: boolean;
+  /** CS-48: kind blocks (RBAC / Ingress / Certificate…) rendered in the Overview, above Metadata. Absent = none. */
+  kindBlocks?: readonly KindBlock[];
 };
 
 /** View state tagged with the target key it belongs to (see ObjectEvents). */
@@ -627,7 +631,7 @@ function ServiceForwardSection({
   );
 }
 
-export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward, configData, stale, refreshToken, frame, serviceEndpoints = true }: ObjectBodyProps) {
+export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward, configData, stale, refreshToken, frame, serviceEndpoints = true, kindBlocks }: ObjectBodyProps) {
   const { group, version, resource, namespace, name } = target;
   // Value identity: a new object with the same fields is the SAME target.
   const key = JSON.stringify([clusterId, group, version, resource, namespace, name]);
@@ -717,6 +721,8 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
   let bodyAfter: ReactNode = null;
   let metadataEl: ReactNode = null;
   let jsonEl: ReactNode = null;
+  // CS-48: kind blocks sit in the Overview, above Metadata (ok phase only).
+  let kindBlocksEl: ReactNode = null;
   let body: ReactNode;
   if (snapshotDropped) {
     body = (
@@ -957,9 +963,13 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
         )}
       </>
     );
+    if (kindBlocks !== undefined && kindBlocks.length > 0) {
+      kindBlocksEl = <KindBlocks blocks={kindBlocks} onShowResource={onShowResource} />;
+    }
     if (frame === undefined) {
       body = (
         <>
+          {kindBlocksEl}
           {overviewEl}
           {kindEl}
           {genericEl}
@@ -1022,6 +1032,7 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
       jsonEl = frame.part !== undefined ? <div className="px-3 py-2">{jsonPre}</div> : section("json", "Raw JSON", jsonPre);
       bodyAfter = (
         <>
+          {kindBlocksEl}
           {metadataEl}
           {jsonEl}
         </>
@@ -1036,6 +1047,7 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
       <div data-testid="object-body" className="flex flex-col">
         <div data-part="overview" hidden={part !== "overview"}>
           {body}
+          {kindBlocksEl}
           {metadataEl}
         </div>
         <div data-part="events" hidden={part !== "events"} className="px-3 py-2">

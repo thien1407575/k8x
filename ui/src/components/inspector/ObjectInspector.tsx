@@ -46,6 +46,7 @@ import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState
 import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
 import IconButton from "../icons/IconButton";
 import { inspectorModelOf, type InspectorTabId } from "../../lib/inspect/inspectorModel";
+import { certBadgeOf, kindBlocksOf, type KindBlock } from "../../lib/inspect/kindBlocks";
 import ObjectBody, { type ObjectBodyStatus } from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
 import TopologyPanel from "../topology/TopologyPanel";
@@ -312,6 +313,20 @@ function ObjectInspectorInner({
     lastJobFailed = newest !== undefined && at >= 0 && newest.cells[at] === "Failed";
   }
   const wHealth = wEnabled && wKind !== null && doc !== null ? workloadHealthOf(wKind, doc, { warnings: wWarnings, lastJobFailed }) : null;
+  // CS-48: kind blocks (RBAC / Ingress / Certificate) from the loaded document. The clock is read
+  // here (host), never inside the pure model. ONE model badge: workload health (CS-47) or the
+  // Certificate badge, composed by kind, never overwritten (design-review B1/B2).
+  const refNamespace = ref?.namespace ?? null;
+  const kindExtras = useMemo(() => {
+    if (doc === null) return { blocks: [] as KindBlock[], badge: null };
+    const docKind = typeof doc.kind === "string" ? doc.kind : "";
+    const docApi = typeof doc.apiVersion === "string" ? doc.apiVersion : "";
+    const now = Date.now();
+    return {
+      blocks: kindBlocksOf(docKind, docApi, doc, { namespace: refNamespace, now }),
+      badge: docKind === "Certificate" && docApi === "cert-manager.io/v1" ? certBadgeOf(doc, now) : null,
+    };
+  }, [doc, refNamespace]);
   // Copy name: always the route-validated name from the target, never cluster text.
   const [copyStatus, setCopyStatus] = useState<"Copied" | "Copy failed" | null>(null);
   const refName = ref?.name ?? null;
@@ -343,7 +358,7 @@ function ObjectInspectorInner({
           gvr: gvrKey,
           namespace: ref.namespace ?? null,
           name: ref.name,
-          badge: wHealth === null ? null : { tone: wHealth.tone, text: wHealth.label },
+          badge: wHealth === null ? kindExtras.badge : { tone: wHealth.tone, text: wHealth.label },
           caps: { topology: topology !== undefined, logs: false, shell: false, portForward: false, scale: false, restart: false },
         });
   // A tab outside the model can never stay selected (§5).
@@ -376,6 +391,7 @@ function ObjectInspectorInner({
         serviceForward={serviceForward}
         refreshToken={refreshTick}
         serviceEndpoints={serviceEndpoints}
+        kindBlocks={kindExtras.blocks}
         frame={{ sections: sectionState, onStatus: setBodyStatus, keepSnapshot, part: bodyPart }}
       />
     );
