@@ -223,10 +223,11 @@ describe("App — cluster shown once in the titlebar (CS-27, BUG-2)", () => {
     expect(screen.getByRole("button", { name: "Change cluster: prod-eu-west" }).getAttribute("data-testid")).toBe("cluster-banner");
   });
 
-  it("an unbound window shows 'No cluster' as text, not a button", async () => {
+  it("an unbound window renders no banner; 'No cluster' is the titlebar pill text, not a button", async () => {
     render(<App />);
     await screen.findByTestId("context-picker");
-    expect(screen.getByTestId("cluster-banner").textContent).toBe("No cluster");
+    expect(screen.queryByTestId("cluster-banner")).toBeNull();
+    expect(screen.getByTestId("banner-pill").textContent).toBe("No cluster");
     expect(screen.queryByRole("button", { name: /Change cluster/ })).toBeNull();
   });
 });

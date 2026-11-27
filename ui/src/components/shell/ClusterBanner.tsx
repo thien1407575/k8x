@@ -20,9 +20,12 @@ type ClusterBannerProps = {
 };
 
 export default function ClusterBanner({ cluster, accentClass, onChange }: ClusterBannerProps) {
-  const text = cluster ?? "No cluster";
-  const accent = cluster === null ? "text-muted" : (accentClass ?? "text-accent");
-  if (cluster !== null && onChange !== undefined) {
+  // CS-52 (D6): unbound renders nothing; the titlebar status pill is the single
+  // "No cluster" statement.
+  if (cluster === null) return null;
+  const text = cluster;
+  const accent = accentClass ?? "text-accent";
+  if (onChange !== undefined) {
     return (
       <button
         type="button"

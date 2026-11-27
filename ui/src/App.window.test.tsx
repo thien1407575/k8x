@@ -99,10 +99,11 @@ beforeEach(() => {
 });
 
 describe("cluster banner + window intent (B1, B6, B9, OQ-2)", () => {
-  it("an unbound window shows 'No cluster' and the ContextPicker as the call to action", async () => {
+  it("an unbound window shows the 'No cluster' pill (no banner) and the ContextPicker as the call to action", async () => {
     render(<App />);
     await picker();
-    expect(banner().textContent).toContain("No cluster");
+    expect(screen.queryByTestId("cluster-banner")).toBeNull();
+    expect(screen.getByTestId("banner-pill").textContent).toContain("No cluster");
   });
 
   it("asks Rust for the window intent exactly once on mount, even under StrictMode double effects", async () => {
