@@ -89,6 +89,42 @@ describe("KindBlocks renderer", () => {
   });
 });
 
+describe("KindBlocks renderer — storage and ServiceAccount (48-2)", () => {
+  it("PV claim link carries the claim namespace; StorageClass link is cluster-scoped", () => {
+    const pv = kindBlocksOf(
+      "PersistentVolume",
+      "v1",
+      { spec: { claimRef: { name: "data-0", namespace: "payments" }, storageClassName: "fast" } },
+      { namespace: null, now: NOW },
+    );
+    const onShow = vi.fn();
+    render(<KindBlocks blocks={pv} onShowResource={onShow} />);
+    const links = within(screen.getByTestId("kind-block-pv-binding")).getAllByTestId("kind-link");
+    fireEvent.click(links[0]);
+    expect(onShow).toHaveBeenLastCalledWith({ gvr: "v1/persistentvolumeclaims", namespace: "payments", select: "data-0" });
+    fireEvent.click(links[1]);
+    expect(onShow).toHaveBeenLastCalledWith({ gvr: "storage.k8s.io/v1/storageclasses", namespace: "", select: "fast" });
+  });
+
+  it("default StorageClass shows a `default` chip; ServiceAccount secrets render as rows or empty copy", () => {
+    const sc = kindBlocksOf(
+      "StorageClass",
+      "storage.k8s.io/v1",
+      { metadata: { annotations: { "storageclass.kubernetes.io/is-default-class": "true" } }, provisioner: "p" },
+      { namespace: null, now: NOW },
+    );
+    const { unmount } = render(<KindBlocks blocks={sc} />);
+    expect(screen.getAllByTestId("kind-chip").map((c) => c.textContent)).toContain("default");
+    unmount();
+    const sa = kindBlocksOf("ServiceAccount", "v1", { secrets: [{ name: "tok" }] }, { namespace: "ns", now: NOW });
+    const { unmount: u2 } = render(<KindBlocks blocks={sa} onShowResource={vi.fn()} />);
+    expect(within(screen.getByTestId("kind-block-sa-secrets")).getAllByTestId("kind-row")).toHaveLength(1);
+    u2();
+    render(<KindBlocks blocks={kindBlocksOf("ServiceAccount", "v1", {}, { namespace: "ns", now: NOW })} />);
+    expect(screen.getByText("No secrets.")).toBeTruthy();
+  });
+});
+
 describe("Certificate Overview snapshot pairing (design §3)", () => {
   const CERT = MOCK_TABLES["cert-manager.io/v1/certificates"];
   const row = CERT.rows.find((r) => r.name === "checkout-api-tls")!;

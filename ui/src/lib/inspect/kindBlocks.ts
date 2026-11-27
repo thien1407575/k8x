@@ -388,9 +388,126 @@ function certBlocks(doc: Rec, ctx: BlockCtx): KindBlock[] {
   return [overview, validity];
 }
 
+// ---------------------------------------------------------------- Storage + ServiceAccount (48-2)
+
+const STORAGE_V1 = "storage.k8s.io/v1";
+const DEFAULT_SC_ANNOTATION = "storageclass.kubernetes.io/is-default-class";
+
+const dash = (s: string | null): string => s ?? "—";
+
+function scLink(name: string | null): ResourceLink | undefined {
+  return name === null ? undefined : { gvr: `${STORAGE_V1}/storageclasses`, namespace: null, name };
+}
+
+function accessModesCell(spec: Rec): BlockCell {
+  return { chips: capChips(strings(spec.accessModes).map((text) => ({ text }))) };
+}
+
+function pvcBlocks(doc: Rec): KindBlock[] {
+  const spec = rec(doc.spec) ?? {};
+  const status = rec(doc.status) ?? {};
+  const volume = txt(spec.volumeName);
+  const sc = txt(spec.storageClassName);
+  const capacity = txt(rec(status.capacity)?.storage, CHIP_MAX) ?? txt(rec(rec(spec.resources)?.requests)?.storage, CHIP_MAX);
+  const scL = scLink(sc);
+  return [
+    {
+      id: "pvc-binding",
+      title: "Binding",
+      kv: [
+        {
+          label: "Volume",
+          cell: { text: dash(volume), mono: true, ...(volume !== null ? { link: { gvr: "v1/persistentvolumes", namespace: null, name: volume } } : {}) },
+        },
+        { label: "StorageClass", cell: { text: dash(sc), mono: true, ...(scL !== undefined ? { link: scL } : {}) } },
+        { label: "Access modes", cell: accessModesCell(spec) },
+        { label: "Capacity", cell: { text: dash(capacity), mono: true } },
+      ],
+    },
+  ];
+}
+
+function pvBlocks(doc: Rec): KindBlock[] {
+  const spec = rec(doc.spec) ?? {};
+  const claim = rec(spec.claimRef);
+  const claimName = txt(claim?.name);
+  const claimNs = txt(claim?.namespace);
+  const claimText = claimName === null ? "—" : claimNs === null ? claimName : `${claimNs}/${claimName}`;
+  const sc = txt(spec.storageClassName);
+  const scL = scLink(sc);
+  return [
+    {
+      id: "pv-binding",
+      title: "Binding",
+      kv: [
+        {
+          label: "Claim",
+          cell: {
+            text: claimText,
+            mono: true,
+            ...(claimName !== null && claimNs !== null
+              ? { link: { gvr: "v1/persistentvolumeclaims", namespace: claimNs, name: claimName } }
+              : {}),
+          },
+        },
+        { label: "StorageClass", cell: { text: dash(sc), mono: true, ...(scL !== undefined ? { link: scL } : {}) } },
+        { label: "Reclaim policy", cell: { text: dash(txt(spec.persistentVolumeReclaimPolicy, CHIP_MAX)) } },
+        { label: "Capacity", cell: { text: dash(txt(rec(spec.capacity)?.storage, CHIP_MAX)), mono: true } },
+        { label: "Access modes", cell: accessModesCell(spec) },
+      ],
+    },
+  ];
+}
+
+function scBlocks(doc: Rec): KindBlock[] {
+  const annotations = rec(rec(doc.metadata)?.annotations);
+  const isDefault = annotations !== null && annotations[DEFAULT_SC_ANNOTATION] === "true";
+  const kv: { label: string; cell: BlockCell }[] = [];
+  if (isDefault) kv.push({ label: "Default", cell: { chips: [{ text: "default", tone: "info" }] } });
+  kv.push(
+    { label: "Provisioner", cell: { text: dash(txt(doc.provisioner)), mono: true } },
+    { label: "Reclaim policy", cell: { text: dash(txt(doc.reclaimPolicy, CHIP_MAX)) } },
+    { label: "Binding mode", cell: { text: dash(txt(doc.volumeBindingMode, CHIP_MAX)) } },
+    { label: "Expansion", cell: { text: doc.allowVolumeExpansion === true ? "Allowed" : "Not allowed" } },
+  );
+  return [{ id: "sc-overview", title: "Overview", kv }];
+}
+
+function saBlocks(doc: Rec, ctx: BlockCtx): KindBlock[] {
+  const rows: BlockCell[][] = [];
+  const add = (kind: string, list: unknown): void => {
+    for (const e of arr(list)) {
+      const name = txt(rec(e)?.name);
+      if (name === null) continue;
+      rows.push([
+        { text: kind },
+        { text: name, mono: true, ...(ctx.namespace !== null ? { link: { gvr: "v1/secrets", namespace: ctx.namespace, name } } : {}) },
+      ]);
+    }
+  };
+  add("Secret", doc.secrets);
+  add("Image pull secret", doc.imagePullSecrets);
+  const { rows: shown, more } = capRows(rows);
+  return [
+    {
+      id: "sa-secrets",
+      title: "Secrets",
+      hint: hintOf(plural(rows.length, "secret", "secrets"), more),
+      table: { columns: ["Kind", "Name"], rows: shown, empty: "No secrets." },
+    },
+  ];
+}
+
 // ---------------------------------------------------------------- public API
 
 export function kindBlocksOf(kind: string, apiVersion: string, doc: Rec, ctx: BlockCtx): KindBlock[] {
+  if (apiVersion === "v1") {
+    if (kind === "PersistentVolumeClaim") return pvcBlocks(doc);
+    if (kind === "PersistentVolume") return pvBlocks(doc);
+    if (kind === "ServiceAccount") return saBlocks(doc, ctx);
+    return [];
+  }
+  if (apiVersion === STORAGE_V1 && kind === "StorageClass") return scBlocks(doc);
   if (apiVersion === RBAC) {
     if (kind === "Role" || kind === "ClusterRole") return [rulesBlock(doc)];
     if (kind === "RoleBinding" || kind === "ClusterRoleBinding") return bindingBlocks(doc, ctx);
