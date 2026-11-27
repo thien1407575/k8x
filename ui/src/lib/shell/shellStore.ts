@@ -187,7 +187,14 @@ export type ShellAction =
    * `restoreContextLayout` (load / reload / reset). The state is already
    * validated by the layout projection; the reducer installs it verbatim.
    */
-  | { type: "restoreContextLayout"; state: ShellState };
+  | { type: "restoreContextLayout"; state: ShellState }
+  /**
+   * CS-53 (design §1a): retarget / re-scope a `helm` tab IN PLACE. `target` is
+   * `""` (release list) or `release/<ns>/<name>`; a single-namespace scope
+   * cannot hold a foreign release. Unknown id, another kind, invalid or
+   * unchanged input → same state. Never touches focus, history, recency, zones.
+   */
+  | { type: "setHelmView"; id: string; namespace: string; target: string };
 
 export function initialShellState(): ShellState {
   return {
@@ -871,7 +878,45 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return adoptSeed(state, action.seed, action.clusterId);
     case "restoreContextLayout":
       return action.state;
+    case "setHelmView":
+      return setHelmView(state, action.id, action.namespace, action.target);
   }
+}
+
+/**
+ * CS-53 (design §1a): id of the first `main` helm tab of `clusterId` +
+ * `namespace`, whatever its target; `null` when none.
+ */
+export function findHelmTab(state: ShellState, clusterId: string, namespace: string): string | null {
+  for (const id of state.zones.main.tabs) {
+    const a = state.activities[id];
+    if (a !== undefined && a.kind === "helm" && a.clusterId === clusterId && a.namespace === namespace) return id;
+  }
+  return null;
+}
+
+/** `release/<ns>/<name>` → `<ns>`; `null` when `target` is not a valid release target. */
+function helmReleaseNamespace(target: string): string | null {
+  if (!isValidLayoutTarget(target)) return null;
+  const parts = target.split("/");
+  if (parts.length !== 3 || parts[0] !== "release" || parts[2] === "") return null;
+  if (parts[1] === "*" || !isValidLayoutNamespace(parts[1])) return null;
+  return parts[1];
+}
+
+/** CS-53: retarget / re-scope a helm tab in place; refusals return the SAME state. */
+function setHelmView(state: ShellState, id: string, namespace: string, target: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined || activity.kind !== "helm") return state;
+  if (typeof namespace !== "string" || !isValidLayoutNamespace(namespace)) return state;
+  if (typeof target !== "string") return state;
+  if (target !== "") {
+    const releaseNs = helmReleaseNamespace(target);
+    if (releaseNs === null) return state;
+    if (namespace !== "*" && releaseNs !== namespace) return state;
+  }
+  if (activity.namespace === namespace && activity.target === target) return state;
+  return { ...state, activities: { ...state.activities, [id]: { ...activity, namespace, target } } };
 }
 
 /**
