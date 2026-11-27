@@ -131,6 +131,12 @@ function sync(sub: Sub, rows: PodRow[]) {
 const POD = MOCK_PODS[1];
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
+/** CS-34-1b (IA-34-1b-b): Delete lives in the inspector overflow menu; open it first. */
+async function openInspectorMenu() {
+  if (within(zone("right")).queryByRole("menu") === null) {
+    fireEvent.click(await within(zone("right")).findByTestId("inspector-menu"));
+  }
+}
 
 /** Connect, select the pod, open the inspector, click Delete… → dialog open. */
 async function openMutationDialog() {
@@ -141,6 +147,7 @@ async function openMutationDialog() {
   fireEvent.click(within(zone("main")).getByText(POD.name));
   fireEvent.keyDown(grid(), { key: "Enter" });
   await waitFor(() => expect(within(zone("right")).queryAllByRole("tab")).toHaveLength(1));
+  await openInspectorMenu();
   const del = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
   await waitFor(() => expect(del.disabled).toBe(false));
   fireEvent.click(del);

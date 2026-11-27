@@ -55,7 +55,8 @@ import {
   tolerationText,
   volumeSourceText,
 } from "../../lib/inspect/podSpec";
-import { errorText } from "./InspectorView";
+import { errorText, type SectionControl } from "./InspectorView";
+import InspectorSection from "./frame/InspectorSection";
 import Icon from "../icons/Icon";
 
 export type LoadPodSpec = (clusterId: string, namespace: string, pod: string) => Promise<PodSpecDescribe>;
@@ -67,9 +68,12 @@ export type InspectorPodSpecProps = {
   loadPodSpec: LoadPodSpec;
   /** Bumped by InspectorView Refresh → reload (0 on mount). */
   reloadToken: number;
+  /** CS-34-1b (additive): render inside a collapsible `InspectorSection`. Absent = today's DOM. */
+  section?: SectionControl;
 };
 
-export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpec, reloadToken }: InspectorPodSpecProps) {
+/** Body (fetching + content); under a `section` it mounts, and fetches, only while open. */
+function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: InspectorPodSpecProps) {
   const [data, setData] = useState<PodSpecDescribe | null>(null);
   const [error, setError] = useState<unknown>(null);
   // Per-run request id: a superseded load or an unmounted section drops its
@@ -200,11 +204,11 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
                   <li
                     key={`${v.name}-${i}`}
                     data-testid={`inspector-volume-${i}`}
-                    className={`mono flex items-start gap-1 break-all ${hostPath ? "text-warn" : ""}`}
+                    className={`mono flex items-start gap-1 [overflow-wrap:anywhere] ${hostPath ? "text-warn" : ""}`}
                   >
                     {/* hostPath = icon + text + warn tone, never colour alone (D3). */}
                     {hostPath && <Icon name="warning" className="mt-0.5 shrink-0" />}
-                    <span className="min-w-0 break-all">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
                       {displayText(v.name)}: {volumeSourceText(v.source)}
                     </span>
                   </li>
@@ -225,24 +229,24 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
               {c.mounts.length > 0 && (
                 <ul data-testid={`inspector-mounts-${c.name}`} className="mt-0.5 flex flex-col gap-0.5">
                   {c.mounts.map((m, i) => (
-                    <li key={`${m.mountPath}-${i}`} className="mono break-all">
+                    <li key={`${m.mountPath}-${i}`} className="mono [overflow-wrap:anywhere]">
                       {mountText(m)}
                     </li>
                   ))}
                 </ul>
               )}
               {c.liveness !== null && (
-                <div data-testid={`inspector-probe-${c.name}-liveness`} className="mono mt-0.5 break-all">
+                <div data-testid={`inspector-probe-${c.name}-liveness`} className="mono mt-0.5 [overflow-wrap:anywhere]">
                   Liveness: {probeText(c.liveness)}
                 </div>
               )}
               {c.readiness !== null && (
-                <div data-testid={`inspector-probe-${c.name}-readiness`} className="mono mt-0.5 break-all">
+                <div data-testid={`inspector-probe-${c.name}-readiness`} className="mono mt-0.5 [overflow-wrap:anywhere]">
                   Readiness: {probeText(c.readiness)}
                 </div>
               )}
               {c.startup !== null && (
-                <div data-testid={`inspector-probe-${c.name}-startup`} className="mono mt-0.5 break-all">
+                <div data-testid={`inspector-probe-${c.name}-startup`} className="mono mt-0.5 [overflow-wrap:anywhere]">
                   Startup: {probeText(c.startup)}
                 </div>
               )}
@@ -254,7 +258,7 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
             <span className="text-muted">Tolerations</span>
             <ul data-testid="inspector-tolerations" className="mt-0.5 flex flex-col gap-0.5">
               {data.tolerations.map((t, i) => (
-                <li key={i} className="mono break-all">
+                <li key={i} className="mono [overflow-wrap:anywhere]">
                   {tolerationText(t)}
                 </li>
               ))}
@@ -267,7 +271,7 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
             <span className="text-muted">Node-Selectors</span>
             <ul data-testid="inspector-node-selector" className="mt-0.5 flex flex-col gap-0.5">
               {data.nodeSelector.map((kv, i) => (
-                <li key={`${kv.key}-${i}`} className="mono break-all">
+                <li key={`${kv.key}-${i}`} className="mono [overflow-wrap:anywhere]">
                   {nodeSelectorText(kv)}
                 </li>
               ))}
@@ -276,7 +280,7 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
         )}
 
         {data.affinity !== null && (
-          <p data-testid="inspector-affinity" className="mono mt-1.5 break-all">
+          <p data-testid="inspector-affinity" className="mono mt-1.5 [overflow-wrap:anywhere]">
             Affinity: {affinityText(data.affinity)}
           </p>
         )}
@@ -290,10 +294,23 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
     );
   }
 
+  return <>{body}</>;
+}
+
+export default function InspectorPodSpec({ section, ...props }: InspectorPodSpecProps) {
+  if (section === undefined) {
+    return (
+      <section data-testid="inspector-podspec" aria-label="Pod spec">
+        <h3 className="font-medium text-muted">Pod spec</h3>
+        <PodSpecBody {...props} />
+      </section>
+    );
+  }
   return (
     <section data-testid="inspector-podspec" aria-label="Pod spec">
-      <h3 className="font-medium text-muted">Pod spec</h3>
-      {body}
+      <InspectorSection id="spec" title="Pod spec" open={section.open} onToggle={section.onToggle}>
+        <PodSpecBody {...props} />
+      </InspectorSection>
     </section>
   );
 }

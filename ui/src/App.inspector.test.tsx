@@ -80,9 +80,12 @@ const INSPECTOR_TITLE = new RegExp(`Inspector · pod/${POD.name}`);
 
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
 // An empty/hidden zone is ABSENT from the DOM (CS-18a B93) — absent = no tabs.
+// CS-46 integrity-ack: the right zone also holds the inspector's own frame tablist (role=tab),
+// so the zone's tabs are the ones inside its tab STRIP only.
 const tabsIn = (z: "main" | "bottom" | "right") => {
   const el = screen.queryByTestId(`zone-${z}`);
-  return el === null ? [] : within(el).queryAllByRole("tab");
+  const strip = el === null ? null : within(el).queryByTestId(`tabstrip-${z}`);
+  return strip === null ? [] : within(strip).queryAllByRole("tab");
 };
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
 const press = (key: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(grid(), { key, ...mods });
@@ -93,6 +96,22 @@ async function connectTo(name: string) {
   await waitFor(() => expect(subs().length).toBe(before + 1));
   sync(lastSub(), [POD, OTHER]);
   await screen.findByText(POD.name);
+}
+
+// cs-41 integrity-ack I-2: inspector prefetch adds warm-up describe calls once
+// rows sync. Tests take a baseline after prefetch has settled and assert only on
+// the calls made after it (open/retarget behaviour), never on the warm-up.
+let base = 0;
+const calls = () => fake.describes.slice(base);
+async function settlePrefetch() {
+  let last = -1;
+  for (let i = 0; i < 50 && (fake.describes.length !== last || i < 3); i++) {
+    last = fake.describes.length;
+    await act(async () => {
+      await new Promise((res) => setTimeout(res, 0));
+    });
+  }
+  base = fake.describes.length;
 }
 
 /** Click the pod row → selected + grid focused. */
@@ -121,6 +140,7 @@ beforeEach(() => {
   fake.subs.length = 0;
   fake.logs.length = 0;
   fake.describes.length = 0;
+  base = 0;
 });
 
 describe("App — row keys + inspector (CS-08a)", () => {
@@ -135,13 +155,14 @@ describe("App — row keys + inspector (CS-08a)", () => {
   it("Enter opens a pinned inspector tab in the right zone and keeps focus on the table", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
+    await settlePrefetch();
     selectPod();
     press("Enter");
     await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
     const tab = tabsIn("right")[0];
     expect(tab.textContent).toMatch(INSPECTOR_TITLE);
     expect(tab.getAttribute("aria-selected")).toBe("true");
-    await waitFor(() => expect(fake.describes).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]));
+    await waitFor(() => expect(calls()).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]));
     expect(await within(zone("right")).findByTestId("inspector-status")).toBeTruthy();
     expect(document.activeElement).toBe(grid());
     // the pods table stays live in main (the inspector never steals it)
@@ -221,6 +242,7 @@ describe("App — row keys + inspector (CS-08a)", () => {
   it("no destructive or chord key does anything on a selected row", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
+    await settlePrefetch();
     selectPodByKeyboard();
     for (const [key, mods] of [
       ["Delete", {}],
@@ -232,7 +254,7 @@ describe("App — row keys + inspector (CS-08a)", () => {
     }
     expect(tabsIn("right")).toHaveLength(0);
     expect(tabsIn("bottom")).toHaveLength(0);
-    expect(fake.describes).toHaveLength(0);
+    expect(calls()).toHaveLength(0);
   });
 
   // cs-21 21-2a.1 (R1, Opus): App passes `openOnClick` to PodsTable.
@@ -240,6 +262,7 @@ describe("App — row keys + inspector (CS-08a)", () => {
     render(<App />);
     await connectTo("prod-eu-west");
     expect(tabsIn("right")).toHaveLength(0);
+    await settlePrefetch();
     selectPod();
     await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
     expect(tabsIn("right")[0].textContent).toMatch(INSPECTOR_TITLE);
@@ -247,7 +270,7 @@ describe("App — row keys + inspector (CS-08a)", () => {
     fireEvent.click(within(zone("main")).getByText(POD.name));
     await act(async () => {});
     expect(tabsIn("right")).toHaveLength(1);
-    expect(fake.describes).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]);
+    expect(calls()).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]);
   });
 
   it("/ and r still work while the grid has focus (tableFocus)", async () => {
@@ -264,17 +287,26 @@ describe("App — row keys + inspector (CS-08a)", () => {
   it("an inspector tab of another cluster turns stale after a context switch (data kind)", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
+    await settlePrefetch();
     selectPod();
     press("Enter");
     await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
+    await waitFor(() => expect(calls()).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]));
     await connectTo("kind-k8x-test");
+    await settlePrefetch(); // the new cluster may warm its own pods; the stale tab must add nothing
     const tab = screen.getByRole("tab", { name: INSPECTOR_TITLE });
     expect(within(tab).getByTestId("tab-context").textContent).toBe("prod-eu-west");
     expect(within(tab).getByTestId("tab-stale")).toBeTruthy();
     fireEvent.click(tab);
     expect(await within(zone("right")).findByTestId("stale-tab")).toBeTruthy();
     expect(within(zone("right")).queryByTestId("inspector-view")).toBeNull();
-    expect(fake.describes).toHaveLength(1);
+    // flush pending work WITHOUT moving the baseline taken before the click
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await new Promise((res) => setTimeout(res, 0));
+      });
+    }
+    expect(calls()).toHaveLength(0);
   });
 });
 
@@ -291,9 +323,10 @@ describe("App — arrow retarget of the open inspector (cs-21 R3)", () => {
     sync(lastSub(), [POD, OTHER, THIRD]);
     await screen.findByText(THIRD.name);
     const order = names();
+    await settlePrefetch();
     fireEvent.click(within(zone("main")).getByText(order[0]));
     await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
-    await waitFor(() => expect(fake.describes).toHaveLength(1));
+    await waitFor(() => expect(calls()).toHaveLength(1));
     return order;
   }
 
@@ -306,12 +339,12 @@ describe("App — arrow retarget of the open inspector (cs-21 R3)", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(149);
       });
-      expect(fake.describes).toHaveLength(1);
+      expect(calls()).toHaveLength(1);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect(fake.describes).toHaveLength(2);
-      expect(fake.describes[1].endsWith(`:${order[1]}`)).toBe(true);
+      expect(calls()).toHaveLength(2);
+      expect(calls()[1].endsWith(`:${order[1]}`)).toBe(true);
       expect(rightTabs().some((t) => t.includes(`pod/${order[1]}`))).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -334,9 +367,9 @@ describe("App — arrow retarget of the open inspector (cs-21 R3)", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(200);
       });
-      expect(fake.describes).toHaveLength(2);
-      expect(fake.describes[1].endsWith(`:${order[1]}`)).toBe(true);
-      expect(fake.describes.some((d) => d.endsWith(`:${order[2]}`))).toBe(false);
+      expect(calls()).toHaveLength(2);
+      expect(calls()[1].endsWith(`:${order[1]}`)).toBe(true);
+      expect(calls().some((d) => d.endsWith(`:${order[2]}`))).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -346,6 +379,7 @@ describe("App — arrow retarget of the open inspector (cs-21 R3)", () => {
   it("with no panel open, arrows do not open one", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
+    await settlePrefetch();
     selectPodByKeyboard();
     press("ArrowDown");
     vi.useFakeTimers();
@@ -354,7 +388,7 @@ describe("App — arrow retarget of the open inspector (cs-21 R3)", () => {
         await vi.advanceTimersByTimeAsync(400);
       });
       expect(tabsIn("right")).toHaveLength(0);
-      expect(fake.describes).toHaveLength(0);
+      expect(calls()).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }

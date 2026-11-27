@@ -121,10 +121,16 @@ const lastSub = () => subs()[subs().length - 1];
 const POD = MOCK_PODS[1];
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
+/** CS-34-1b (IA-34-1b-b): Delete lives in the inspector overflow menu; open it first. */
+async function openInspectorMenu() {
+  if (within(zone("right")).queryByRole("menu") === null) {
+    fireEvent.click(await within(zone("right")).findByTestId("inspector-menu"));
+  }
+}
 const html = () => document.documentElement;
 
 // CS-26-0b integrity-ack: the wire shape gains 3 booleans (spread so this file type-checks before and after `just gen-types`).
-const PIN_DEFAULTS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true, terminalWindowsShell: "powershell" as const };
+const PIN_DEFAULTS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true, terminalWindowsShell: "powershell" as const, inspectorPodLayout: "sections" as const, inspectorRememberCollapsed: true, inspectorWidth: 400, inspectorServiceEndpoints: true, inspectorSectionShortcuts: false, inspectorPodRawJson: false, inspectorKeepDeletedSnapshot: true, tableSortCycle: "threeState" as const, tableConfirmTypeThreshold: 10, tableHiddenRowsOnFilter: "unselect" as const, tableRowMenuHover: "hover" as const };
 
 function snapshot(values: Partial<SettingsSnapshot["values"]> = {}): SettingsSnapshot {
   return {
@@ -193,6 +199,7 @@ async function openDeleteDialog(): Promise<HTMLElement> {
 
 /** The inspector stays open across dialog close — reopen from its button. */
 async function clickDelete(): Promise<HTMLElement> {
+  await openInspectorMenu();
   const del = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
   await waitFor(() => expect(del.disabled).toBe(false));
   fireEvent.click(del);

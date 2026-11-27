@@ -51,7 +51,8 @@ import {
   eventsHeading,
   isWarningEvent,
 } from "../../lib/inspect/events";
-import { errorText } from "./InspectorView";
+import { errorText, type SectionControl } from "./InspectorView";
+import InspectorSection from "./frame/InspectorSection";
 import Icon from "../icons/Icon";
 
 export type LoadEvents = (clusterId: string, namespace: string, pod: string) => Promise<ResourceEvents>;
@@ -63,9 +64,23 @@ export type InspectorEventsProps = {
   loadEvents: LoadEvents;
   /** Bumped by InspectorView Refresh → reload (0 on mount). */
   reloadToken: number;
+  /**
+   * CS-34-1b (additive): render inside a collapsible `InspectorSection` whose
+   * title is the live heading (`Events (N · W warnings)`). Events keep loading
+   * while the section is closed; the root carries `inspector-events` only while
+   * the body is shown. Absent = today's DOM.
+   */
+  section?: SectionControl;
 };
 
-export default function InspectorEvents({ clusterId, namespace, pod, loadEvents, reloadToken }: InspectorEventsProps) {
+export default function InspectorEvents({
+  clusterId,
+  namespace,
+  pod,
+  loadEvents,
+  reloadToken,
+  section,
+}: InspectorEventsProps) {
   const [data, setData] = useState<ResourceEvents | null>(null);
   const [error, setError] = useState<unknown>(null);
   // Per-run request id: a superseded load or an unmounted section drops its
@@ -207,7 +222,7 @@ export default function InspectorEvents({ clusterId, namespace, pod, loadEvents,
                   <span className="text-muted">{eventAgeText(e)}</span>
                   <span className="text-muted">from {eventSourceText(e)}</span>
                 </div>
-                <div className="mt-0.5 break-all">{eventMessageText(e)}</div>
+                <div className="mt-0.5 min-w-0 break-words">{eventMessageText(e)}</div>
               </li>
             );
           })}
@@ -218,6 +233,16 @@ export default function InspectorEvents({ clusterId, namespace, pod, loadEvents,
           </p>
         )}
       </>
+    );
+  }
+
+  if (section !== undefined) {
+    return (
+      <section data-testid={section.open ? "inspector-events" : undefined} aria-label="Events">
+        <InspectorSection id="events" title={heading} open={section.open} onToggle={section.onToggle}>
+          {body}
+        </InspectorSection>
+      </section>
     );
   }
 

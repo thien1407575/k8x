@@ -32,6 +32,7 @@ import { panelErrorText, refStatusText } from "../../lib/configData/errors";
 import { useSecretReveal } from "../../lib/configData/useSecretReveal";
 import { displayText } from "../../lib/inspect/inspect";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import { SecretValueRow } from "./object/SecretSection";
 
 export type InspectorPodConfigProps = {
@@ -46,6 +47,12 @@ export type InspectorPodConfigProps = {
   refreshToken?: number;
   /** true = stale/disconnected: re-mask at once. */
   stale?: boolean;
+  /**
+   * CS-34-1b (additive): the panel header Refresh is the only one, so the inner
+   * Refresh is hidden and a `refreshToken` change re-fetches (and re-masks)
+   * instead of only re-masking. Absent = today's behaviour.
+   */
+  embedded?: boolean;
 };
 
 const BTN_CLASS = "rounded border border-border bg-panel px-2 py-0.5 text-fg hover:text-accent aria-disabled:opacity-50";
@@ -151,7 +158,7 @@ function OpenButton({
 function KeyListText({ keys, kind, optional }: { keys: PodConfigRefs["envFrom"][number]["keys"]; kind: ConfigKind; optional: boolean }) {
   if (keys.type === "keys") {
     return (
-      <span className="mono min-w-0 break-all text-muted">
+      <span className="mono min-w-0 [overflow-wrap:anywhere] text-muted">
         keys: {keys.keys.join(", ")}
         {keys.truncated && (
           <span data-testid="pod-keys-truncated-badge" className="ml-1 text-warn">
@@ -174,6 +181,7 @@ export default function InspectorPodConfig({
   onShowResource,
   refreshToken,
   stale,
+  embedded,
 }: InspectorPodConfigProps) {
   const [expanded, setExpanded] = useState(false);
   const [refs, setRefs] = useState<PodConfigRefs | null>(null);
@@ -196,9 +204,12 @@ export default function InspectorPodConfig({
 
   // Lazy fetch (B14): nothing before the first expand; re-expand reuses the
   // cached masked refs (B29); a tick change (Refresh/Retry) refetches.
+  // Embedded: the panel Refresh (refreshToken) also refetches; both counters
+  // only grow, so their sum changes exactly when either one does.
+  const fetchTick = embedded === true ? tick + (refreshToken ?? 0) : tick;
   useEffect(() => {
     if (!expanded) return;
-    if (refs !== null && fetchedTickRef.current === tick) return;
+    if (refs !== null && fetchedTickRef.current === fetchTick) return;
     const run = ++runRef.current;
     setLoading(true);
     setError(null);
@@ -206,7 +217,7 @@ export default function InspectorPodConfig({
       (r) => {
         if (runRef.current !== run) return;
         setRefs(r);
-        fetchedTickRef.current = tick;
+        fetchedTickRef.current = fetchTick;
         setLoading(false);
       },
       (err: unknown) => {
@@ -218,7 +229,7 @@ export default function InspectorPodConfig({
     return () => {
       runRef.current += 1;
     };
-  }, [expanded, tick, clusterId, namespace, pod, refs]);
+  }, [expanded, fetchTick, clusterId, namespace, pod, refs]);
 
   // Section-level mask events for the per-row hooks: Refresh (tick),
   // refreshToken (pod panel Refresh) and stale/disconnect (B28).
@@ -301,12 +312,12 @@ export default function InspectorPodConfig({
                         className="flex flex-wrap items-center gap-2 py-1"
                       >
                         <span className="mono font-medium text-fg">{displayText(r.name)}</span>
-                        <span className="min-w-0 break-all text-muted">
+                        <span className="min-w-0 [overflow-wrap:anywhere] text-muted">
                           {kindLabel(r.kind)} {displayText(r.object)} / {displayText(r.key)}
                         </span>
                         {r.value.type === "value" && (
                           <>
-                            <span data-testid="pod-env-value" className="mono min-w-0 whitespace-pre-wrap break-all text-fg">
+                            <span data-testid="pod-env-value" className="mono min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-fg">
                               {r.value.value}
                             </span>
                             {r.value.truncated && (
@@ -397,7 +408,11 @@ export default function InspectorPodConfig({
   }
 
   return (
-    <section data-testid="pod-config" aria-label="Config & env" className="rounded border border-border bg-panel/50 p-2.5 text-xs">
+    <section
+      data-testid="pod-config"
+      aria-label="Config & env"
+      className={`text-xs${embedded === true ? "" : " rounded border border-border bg-panel/50 p-2.5"}`}
+    >
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
@@ -410,18 +425,17 @@ export default function InspectorPodConfig({
           <Icon name="chevron-right" className={`shrink-0 ${expanded ? "rotate-90" : ""}`} />
           Config &amp; env
         </button>
-        {expanded && (
-          <button
-            type="button"
+        {expanded && embedded !== true && (
+          <IconButton
+            icon="refresh"
+            label="Refresh"
             data-testid="pod-config-refresh"
             aria-disabled={loading ? true : undefined}
             onClick={() => {
               if (!loading) setTick((t) => t + 1);
             }}
-            className={BTN_CLASS}
-          >
-            Refresh
-          </button>
+            className="aria-disabled:opacity-50"
+          />
         )}
       </div>
       {/* Collapse = unmount for reveal state (B29): the body (and every row

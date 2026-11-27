@@ -97,7 +97,18 @@ fn all_some_patch_wire() -> Value {
         "workbenchSideBarPinned": false,
         "workbenchPanelPinned": false,
         "workbenchAuxBarPinned": false,
-        "terminalWindowsShell": "gitBash"
+        "terminalWindowsShell": "gitBash",
+        "inspectorPodLayout": "tabs",
+        "inspectorRememberCollapsed": false,
+        "inspectorWidth": 512,
+        "inspectorServiceEndpoints": false,
+        "inspectorSectionShortcuts": true,
+        "inspectorPodRawJson": true,
+        "inspectorKeepDeletedSnapshot": false,
+        "tableSortCycle": "twoState",
+        "tableConfirmTypeThreshold": 20,
+        "tableHiddenRowsOnFilter": "keep",
+        "tableRowMenuHover": "always"
     })
 }
 
@@ -167,7 +178,18 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
                 "workbenchSideBarPinned": true,
                 "workbenchPanelPinned": true,
                 "workbenchAuxBarPinned": true,
-                "terminalWindowsShell": "powershell"
+                "terminalWindowsShell": "powershell",
+                "inspectorPodLayout": "sections",
+                "inspectorRememberCollapsed": true,
+                "inspectorWidth": 400,
+                "inspectorServiceEndpoints": true,
+                "inspectorSectionShortcuts": false,
+                "inspectorPodRawJson": false,
+                "inspectorKeepDeletedSnapshot": true,
+                "tableSortCycle": "threeState",
+                "tableConfirmTypeThreshold": 10,
+                "tableHiddenRowsOnFilter": "unselect",
+                "tableRowMenuHover": "hover"
             },
             "modified": ["confirm.typedDelete"],
             "warnings": [
@@ -189,7 +211,19 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
             "workbench.sideBar.pinned",
             "workbench.panel.pinned",
             "workbench.auxBar.pinned",
-            "terminal.windowsShell"
+            "terminal.windowsShell",
+            "inspector.podLayout",
+            "inspector.rememberCollapsed",
+            "inspector.width",
+            "inspector.serviceEndpoints",
+            "inspector.sectionShortcuts",
+            "inspector.podRawJson",
+            "inspector.keepDeletedSnapshot",
+            // Superseded by CS-35 (the 4 table.* keys are appended after CS-34's inspector.* keys).
+            "table.sortCycle",
+            "table.confirmTypeThreshold",
+            "table.hiddenRowsOnFilter",
+            "table.rowMenuHover"
         ]
     );
     assert_eq!(SettingKey::parse("table.density"), Some(SettingKey::TableDensity));
@@ -384,7 +418,7 @@ fn unknown_and_nested_keys_are_ignored_with_a_warning() {
 #[test]
 fn invalid_values_fall_back_to_defaults_with_a_warning() {
     let snap = parse_settings(
-        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false", "terminal.windowsShell": "zsh" }"#,
+        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false", "terminal.windowsShell": "zsh", "inspector.podLayout": "grid", "inspector.rememberCollapsed": 1, "inspector.width": 900, "inspector.serviceEndpoints": "true", "inspector.sectionShortcuts": null, "inspector.podRawJson": [], "inspector.keepDeletedSnapshot": {}, "table.sortCycle": "oneState", "table.confirmTypeThreshold": 3, "table.hiddenRowsOnFilter": true, "table.rowMenuHover": "never" }"#,
     );
     assert_eq!(
         snap.values,
@@ -392,10 +426,14 @@ fn invalid_values_fall_back_to_defaults_with_a_warning() {
         "safe defaults — typed delete stays ON"
     );
     assert!(snap.modified.is_empty());
+    // Merge ruling R-M-35-2: 20 invalid keys exceed the frozen CS-07 cap
+    // (MAX_SETTINGS_WARNINGS = 16, extras dropped); per-key table.* warnings
+    // are pinned in cs35_table_settings.
     assert_eq!(
         snap.warnings,
         SettingKey::ALL
             .iter()
+            .take(MAX_SETTINGS_WARNINGS)
             .map(|&key| SettingsWarning::InvalidValue { key })
             .collect::<Vec<_>>()
     );
@@ -1571,9 +1609,20 @@ const PIN_FIELDS: [(&str, &str); 3] = [
 
 /// Exact camelCase key set of `SettingsPatch` / `Settings` (CS-H10 adds
 /// `terminalWindowsShell`; superseded from 8 keys).
-const PATCH_WIRE_KEYS: [&str; 9] = [
+const PATCH_WIRE_KEYS: [&str; 20] = [
     "confirmTypedDelete",
+    "inspectorKeepDeletedSnapshot",
+    "inspectorPodLayout",
+    "inspectorPodRawJson",
+    "inspectorRememberCollapsed",
+    "inspectorSectionShortcuts",
+    "inspectorServiceEndpoints",
+    "inspectorWidth",
+    "tableConfirmTypeThreshold",
     "tableDensity",
+    "tableHiddenRowsOnFilter",
+    "tableRowMenuHover",
+    "tableSortCycle",
     "terminalWindowsShell",
     "windowOnClusterSwitch",
     "workbenchAuxBarPinned",
@@ -1596,8 +1645,9 @@ fn sorted_keys(v: &Value) -> Vec<String> {
 
 #[test]
 fn cs26b_key_set_grows_to_eight_with_pins_defaulting_true() {
-    // Superseded by CS-H10 (9 keys; the pins stay at positions 5..8).
-    assert_eq!(SettingKey::ALL.len(), 9);
+    // Superseded by CS-H10 (9 keys), CS-34-2 (16 keys) and CS-35 (20 keys);
+    // the pins stay at positions 5..8.
+    assert_eq!(SettingKey::ALL.len(), 20);
     let tail: Vec<&str> = SettingKey::ALL
         .iter()
         .skip(5)
@@ -1900,8 +1950,12 @@ fn cs26b_settings_and_patch_stay_copy_and_specta() {
 
 #[test]
 fn csh10_windows_shell_key_is_last_and_defaults_to_powershell() {
-    let last = SettingKey::ALL.last().map(|k| k.as_str());
-    assert_eq!(last, Some("terminal.windowsShell"));
+    // Superseded by CS-34-2 and CS-35: the `inspector.*` and `table.*` keys
+    // are appended after it, so it stays at index 8.
+    assert_eq!(
+        SettingKey::ALL.get(8).map(|k| k.as_str()),
+        Some("terminal.windowsShell")
+    );
     let parsed = SettingKey::parse("terminal.windowsShell").expect("key parses");
     assert_eq!(parsed.as_str(), "terminal.windowsShell");
     let wire = serde_json::to_value(Settings::default()).expect("test-only");
@@ -1955,4 +2009,184 @@ fn csh10_file_value_round_trips_and_an_unknown_value_falls_back_with_a_warning()
         "fail closed to default"
     );
     assert!(!bad.warnings.is_empty(), "invalid value is reported");
+}
+
+// ---------------------------------------------------------------- CS-34-2
+// openspec/changes/cs-34-inspector-ux (Zone A): seven `inspector.*` keys
+// appended after `terminal.windowsShell`; width is an integer 320..=640.
+
+use k8x_config::settings::{
+    INSPECTOR_WIDTH_DEFAULT, INSPECTOR_WIDTH_MAX, INSPECTOR_WIDTH_MIN, InspectorPodLayout,
+};
+
+/// (patch wire field, setting key) of each CS-34 key.
+const CS34_KEYS: [(&str, &str); 7] = [
+    ("inspectorPodLayout", "inspector.podLayout"),
+    ("inspectorRememberCollapsed", "inspector.rememberCollapsed"),
+    ("inspectorWidth", "inspector.width"),
+    ("inspectorServiceEndpoints", "inspector.serviceEndpoints"),
+    ("inspectorSectionShortcuts", "inspector.sectionShortcuts"),
+    ("inspectorPodRawJson", "inspector.podRawJson"),
+    ("inspectorKeepDeletedSnapshot", "inspector.keepDeletedSnapshot"),
+];
+
+#[test]
+fn cs34_keys_are_appended_in_order_with_design_defaults() {
+    // Merge ruling R-M-35-1: CS-35 appends 4 table.* keys after these 7.
+    let tail: Vec<&str> = SettingKey::ALL
+        .iter()
+        .skip(9)
+        .take(CS34_KEYS.len())
+        .map(|k| k.as_str())
+        .collect();
+    let want: Vec<&str> = CS34_KEYS.iter().map(|(_, k)| *k).collect();
+    assert_eq!(tail, want);
+    for (_, key) in CS34_KEYS {
+        let parsed = SettingKey::parse(key).expect("key parses");
+        assert_eq!(parsed.as_str(), key);
+    }
+    assert_eq!(
+        (INSPECTOR_WIDTH_MIN, INSPECTOR_WIDTH_MAX, INSPECTOR_WIDTH_DEFAULT),
+        (320, 640, 400)
+    );
+    let s = Settings::default();
+    assert_eq!(s.inspector_pod_layout, InspectorPodLayout::Sections);
+    assert!(s.inspector_remember_collapsed);
+    assert_eq!(s.inspector_width, 400);
+    assert!(s.inspector_service_endpoints);
+    assert!(!s.inspector_section_shortcuts);
+    assert!(!s.inspector_pod_raw_json);
+    assert!(s.inspector_keep_deleted_snapshot);
+}
+
+#[test]
+fn cs34_patch_accepts_valid_values_and_names_one_key_each() {
+    let cases = [
+        ("inspectorPodLayout", json!("tabs")),
+        ("inspectorPodLayout", json!("sections")),
+        ("inspectorRememberCollapsed", json!(false)),
+        ("inspectorWidth", json!(320)),
+        ("inspectorWidth", json!(640)),
+        ("inspectorWidth", json!(512)),
+        ("inspectorServiceEndpoints", json!(false)),
+        ("inspectorSectionShortcuts", json!(true)),
+        ("inspectorPodRawJson", json!(true)),
+        ("inspectorKeepDeletedSnapshot", json!(false)),
+    ];
+    for (field, v) in cases {
+        let p: SettingsPatch = serde_json::from_value(json!({ field: v.clone() }))
+            .unwrap_or_else(|e| panic!("{field}={v}: {e}"));
+        let key = CS34_KEYS
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map(|(_, k)| *k)
+            .expect("test-only");
+        let keys: Vec<&str> = p.keys().iter().map(|k| k.as_str()).collect();
+        assert_eq!(keys, [key], "{field}");
+        assert_eq!(serde_json::to_value(p).expect("test-only")[field], v, "{field}");
+    }
+}
+
+#[test]
+fn cs34_patch_rejects_bad_values() {
+    let bad = [
+        ("inspectorPodLayout", json!("grid")),
+        ("inspectorPodLayout", json!("Tabs")),
+        ("inspectorPodLayout", json!(1)),
+        ("inspectorWidth", json!(319)),
+        ("inspectorWidth", json!(641)),
+        ("inspectorWidth", json!(0)),
+        ("inspectorWidth", json!(-400)),
+        ("inspectorWidth", json!(400.5)),
+        ("inspectorWidth", json!("400")),
+        ("inspectorWidth", json!(65_936)),
+        ("inspectorRememberCollapsed", json!("true")),
+        ("inspectorServiceEndpoints", json!(1)),
+        ("inspectorSectionShortcuts", json!("false")),
+        ("inspectorPodRawJson", json!([])),
+        ("inspectorKeepDeletedSnapshot", json!({})),
+    ];
+    for (field, v) in bad {
+        let patch = json!({ field: v });
+        assert!(
+            serde_json::from_value::<SettingsPatch>(patch.clone()).is_err(),
+            "{patch}"
+        );
+    }
+}
+
+#[test]
+fn cs34_file_values_parse_and_out_of_range_width_falls_back_with_a_warning() {
+    let s = parse_settings(
+        r#"{ "inspector.podLayout": "tabs", "inspector.rememberCollapsed": false, "inspector.width": 640, "inspector.serviceEndpoints": false, "inspector.sectionShortcuts": true, "inspector.podRawJson": true, "inspector.keepDeletedSnapshot": false }"#,
+    );
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    assert_eq!(s.modified.len(), 7);
+    let wire = serde_json::to_value(s.values).expect("test-only");
+    assert_eq!(wire["inspectorPodLayout"], json!("tabs"));
+    assert_eq!(wire["inspectorWidth"], json!(640));
+    assert_eq!(wire["inspectorSectionShortcuts"], json!(true));
+
+    for w in [
+        "319",
+        "641",
+        "0",
+        "-1",
+        "400.0",
+        "1e3",
+        "\"400\"",
+        "70000",
+        "18446744073709551615",
+    ] {
+        let text = format!(r#"{{ "inspector.width": {w} }}"#);
+        let snap = parse_settings(&text);
+        assert_eq!(snap.values.inspector_width, INSPECTOR_WIDTH_DEFAULT, "{w}");
+        assert!(snap.modified.is_empty(), "{w}");
+        assert_eq!(
+            snap.warnings,
+            vec![SettingsWarning::InvalidValue {
+                key: SettingKey::InspectorWidth
+            }],
+            "{w}"
+        );
+    }
+}
+
+#[test]
+fn cs34_store_apply_reset_and_round_trip() {
+    let t = TempDir::new("cs34");
+    let dir = t.create_store_dir();
+    let store = SettingsStore::new(dir);
+    let patch: SettingsPatch = serde_json::from_value(json!({
+        "inspectorPodLayout": "tabs",
+        "inspectorRememberCollapsed": false,
+        "inspectorWidth": 512,
+        "inspectorServiceEndpoints": false,
+        "inspectorSectionShortcuts": true,
+        "inspectorPodRawJson": true,
+        "inspectorKeepDeletedSnapshot": false
+    }))
+    .expect("valid patch");
+    let snap = store.apply(&patch).expect("apply");
+    assert_eq!(snap.values.inspector_pod_layout, InspectorPodLayout::Tabs);
+    assert_eq!(snap.values.inspector_width, 512);
+    assert_eq!(snap.modified.len(), 7);
+    let raw = fs::read_to_string(store.path()).expect("read");
+    let v = load_jsonc(&raw).expect("valid");
+    assert_eq!(v["inspector.podLayout"], json!("tabs"));
+    assert_eq!(v["inspector.width"], json!(512));
+    assert_eq!(v["inspector.keepDeletedSnapshot"], json!(false));
+    assert_eq!(store.load(), snap, "round trip");
+
+    let reset = store
+        .reset(&[SettingKey::InspectorWidth, SettingKey::InspectorPodLayout])
+        .expect("reset");
+    assert_eq!(reset.values.inspector_width, INSPECTOR_WIDTH_DEFAULT);
+    assert_eq!(reset.values.inspector_pod_layout, InspectorPodLayout::Sections);
+    assert_eq!(reset.modified.len(), 5);
+    assert!(!reset.values.inspector_remember_collapsed, "untouched key kept");
+    let all: Vec<SettingKey> = SettingKey::ALL.to_vec();
+    let cleared = store.reset(&all).expect("reset all");
+    assert_eq!(cleared.values, Settings::default());
+    assert!(cleared.modified.is_empty());
 }

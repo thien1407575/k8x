@@ -3,10 +3,20 @@
  * `code` of `k8s`) to a fixed string. It never reads `.message`, `.path`,
  * `reason` or `hint`: all of those can carry server or child-process text.
  */
+import { refusalText, type SafeRefusalReason } from "./safeCluster/refusalCopy";
+
 export type IpcErrorScope = "topology" | "batch" | "helm";
 
 const GENERIC = "Request failed.";
 const HELM_GENERIC = "Helm request failed.";
+
+/**
+ * CS-35 (35-1, ui-ux section 8): list-level 403 copy. Static; `what` is the kind label
+ * (never server text). A forbidden list has no Retry: retrying cannot grant access (P18).
+ */
+export function forbiddenListCopy(what: string): string {
+  return `You cannot list ${what}. Ask an admin for the list permission or choose other namespaces.`;
+}
 
 function fallback(scope: IpcErrorScope): string {
   return scope === "helm" ? HELM_GENERIC : GENERIC;
@@ -33,6 +43,14 @@ function invalidCopy(scope: IpcErrorScope): string {
   }
 }
 
+/** CS-37: `safeCluster` -> static refusal copy from `contextName` + `reason` only (never `.message`). */
+function safeCopy(e: { contextName?: unknown; reason?: unknown }): string {
+  if (typeof e.contextName !== "string") return GENERIC;
+  const reason: SafeRefusalReason =
+    e.reason === "configInvalid" || e.reason === "unavailable" ? e.reason : "flagged";
+  return refusalText(e.contextName, reason);
+}
+
 export function ipcErrorCopy(err: unknown, scope: IpcErrorScope): string {
   if (typeof err !== "object" || err === null || err instanceof Error) return fallback(scope);
   const e = err as { kind?: unknown; code?: unknown };
@@ -47,6 +65,8 @@ export function ipcErrorCopy(err: unknown, scope: IpcErrorScope): string {
       return "Authentication failed — reconnect to the cluster.";
     case "cancelled":
       return "The request was cancelled.";
+    case "safeCluster":
+      return safeCopy(e as { contextName?: unknown; reason?: unknown });
     default:
       return fallback(scope);
   }

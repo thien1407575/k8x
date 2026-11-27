@@ -60,8 +60,10 @@ import {
   type ZoneId,
 } from "../../lib/shell/activity";
 import { isPreviewActivity } from "../../lib/shell/shellStore";
-import { tabTitleParts } from "../../lib/shell/tabTitle";
+import { tabKindLabel, tabTitleParts } from "../../lib/shell/tabTitle";
+import { isMockMode } from "../../lib/api";
 import Icon from "../icons/Icon";
+import { LockIcon } from "../statusbar/SafeClusterItem";
 
 export type TabStripProps = {
   zone: ZoneId;
@@ -89,6 +91,22 @@ export type TabStripProps = {
   splitActive?: boolean;
   /** Pop-out window: shows "Re-dock". */
   onRedock?: (id: string) => void;
+  /** CS-37: this window's cluster is safe ⇒ lock mark on every tab. */
+  safeCluster?: boolean;
+  /** CS-37: tab menu "Mark as safe" / "Remove safe flag"; absent ⇒ no item. */
+  onToggleSafe?: () => void;
+  /**
+   * CS-46 (design §7): the tab body's frame owns Close, so the per-tab × and Pin
+   * buttons are not rendered (Close/Pin stay in the tab's overflow menu).
+   * Default false = unchanged (bottom dock, main zone).
+   */
+  frameOwnsClose?: boolean;
+  /**
+   * CS-43 (design §3): whether a gvr is a namespaced kind. When supplied, a
+   * `resources` tab of a cluster-scoped kind is titled by its kind label.
+   * Absent → today's titles.
+   */
+  isNamespaced?: (gvr: string) => boolean;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
@@ -119,6 +137,9 @@ function TabName({ name, preview }: { name: string; preview: boolean }): ReactNo
   );
 }
 
+/** CS-51 (51-3): shown on terminal tabs in the browser demo (design §5). */
+const NEEDS_DESKTOP_REASON = "Needs the k8x desktop app";
+
 const TAB_BUTTON_BASE =
   "relative flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
   "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
@@ -142,6 +163,10 @@ export default function TabStrip({
   onMoveToGroup,
   splitActive,
   onRedock,
+  safeCluster = false,
+  onToggleSafe,
+  frameOwnsClose = false,
+  isNamespaced,
 }: TabStripProps) {
   /** Id of the tab whose actions menu is open — at most one at a time. */
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -221,6 +246,9 @@ export default function TabStrip({
     }
     if (onRedock !== undefined) {
       items.push({ label: "Re-dock", run: () => onRedock(activity.id) });
+    }
+    if (onToggleSafe !== undefined) {
+      items.push({ label: safeCluster ? "Remove safe flag" : "Mark as safe", run: onToggleSafe });
     }
     return items;
   }
@@ -308,7 +336,10 @@ export default function TabStrip({
     >
       {tabs.map((activity) => {
         const title = activityTitle(activity);
-        const parts = tabTitleParts(activity);
+        const parts =
+          activity.kind === "resources" && isNamespaced !== undefined
+            ? tabTitleParts(activity, { namespaced: isNamespaced(activity.target) })
+            : tabTitleParts(activity);
         const badge = tabBadge(activity, windowClusterId);
         const selected = activity.id === activeId;
         const preview = isPreviewActivity(activity);
@@ -366,11 +397,25 @@ export default function TabStrip({
                   className="truncate text-2xs leading-tight"
                   style={{ color: `var(${parts.colorVar})` }}
                 >
-                  {parts.kindShort}
+                  {tabKindLabel(activity)}
                 </span>
                 <TabName name={parts.name} preview={preview} />
               </span>
               <span className="sr-only">{title}</span>
+              {activity.kind === "terminal" && isMockMode() && (
+                <span data-testid="tab-nodesk" title={NEEDS_DESKTOP_REASON} className="shrink-0 text-faint">
+                  <Icon name="no-desktop" />
+                  <span className="sr-only">{NEEDS_DESKTOP_REASON}</span>
+                </span>
+              )}
+              {safeCluster && (
+                <>
+                  <span data-testid="tab-safe-lock" className="shrink-0 text-info">
+                    <LockIcon />
+                  </span>
+                  <span className="sr-only">, safe cluster</span>
+                </>
+              )}
               {badge.contextLabel !== null && (
                 <span data-testid="tab-context" className="mono shrink-0 text-2xs text-warn">
                   {badge.contextLabel}
@@ -391,27 +436,31 @@ export default function TabStrip({
             {/* CS-26-4 (R-26-7): real pin toggle, sibling of the tab button
                 (never nested — no button in button). Visible on hover/focus,
                 always when pinned; the aria-label/pressed carry the state. */}
-            <button
-              type="button"
-              data-testid="tab-pin-toggle"
-              aria-label={activity.pinned ? "Unpin tab" : "Pin tab"}
-              aria-pressed={activity.pinned}
-              tabIndex={tabIndex}
-              className={`${ICON_BUTTON}${activity.pinned ? "" : " opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
-              onClick={() => onTogglePin(activity.id)}
-            >
-              <Icon name="context" />
-            </button>
-            <button
-              type="button"
-              data-testid="tab-close"
-              aria-label={`Close ${title}`}
-              tabIndex={tabIndex}
-              className={ICON_BUTTON}
-              onClick={() => onClose(activity.id)}
-            >
-              <Icon name="close" />
-            </button>
+            {!frameOwnsClose && (
+              <button
+                type="button"
+                data-testid="tab-pin-toggle"
+                aria-label={activity.pinned ? "Unpin tab" : "Pin tab"}
+                aria-pressed={activity.pinned}
+                tabIndex={tabIndex}
+                className={`${ICON_BUTTON}${activity.pinned ? "" : " opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+                onClick={() => onTogglePin(activity.id)}
+              >
+                <Icon name="context" />
+              </button>
+            )}
+            {!frameOwnsClose && (
+              <button
+                type="button"
+                data-testid="tab-close"
+                aria-label={`Close ${title}`}
+                tabIndex={tabIndex}
+                className={ICON_BUTTON}
+                onClick={() => onClose(activity.id)}
+              >
+                <Icon name="close" />
+              </button>
+            )}
             <button
               type="button"
               data-testid="tab-menu-button"

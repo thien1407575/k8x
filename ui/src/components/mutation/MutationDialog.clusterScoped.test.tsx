@@ -261,7 +261,7 @@ describe("MutationDialog — cluster variant C (backend protected refusal)", () 
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it("other prepare errors keep the CS-12 error frame with Review again", async () => {
+  it("other prepare errors keep the CS-12 error frame without Retry (403 cannot succeed on retry)", async () => {
     const prepare = vi.fn(async () => {
       throw { kind: "k8s", code: 403, reason: "Forbidden", hint: "check RBAC: delete namespaces" };
     });
@@ -273,7 +273,8 @@ describe("MutationDialog — cluster variant C (backend protected refusal)", () 
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain("Forbidden — check RBAC: delete namespaces");
     expect(screen.queryByTestId("mutation-protected")).toBeNull();
-    expect(screen.getByTestId("mutation-retry")).toBeTruthy();
+    expect(screen.queryByTestId("mutation-retry")).toBeNull();
+    expect(screen.getByTestId("mutation-close")).toBeTruthy();
     expect(screen.queryByTestId("mutation-confirm")).toBeNull();
     expect(execute).not.toHaveBeenCalled();
   });

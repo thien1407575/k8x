@@ -5,9 +5,11 @@
  * The cluster is the window's own (DECISIONS #34); no Storage use; every
  * document field is rendered as text.
  */
-import { useEffect, useRef, type ReactElement } from "react";
+import { useEffect, useId, useRef, type ReactElement } from "react";
+import { SAFE_DISABLED_CLASS, SafeReason, useSafeNudge } from "../mutation/ResourceActions";
 import { applyLabel, gateReason } from "../../lib/multidoc/docs";
 import { defaultBatchApi, useBatch, type BatchApi } from "../../lib/multidoc/useBatch";
+import IconButton from "../icons/IconButton";
 import DocumentList from "./DocumentList";
 import DocumentResult from "./DocumentResult";
 
@@ -21,6 +23,10 @@ export interface ApplyDocumentsProps {
   onClose?: () => void;
   /** True while an apply is in flight (the host disables its Back button). */
   onApplyingChange?: (applying: boolean) => void;
+  /** CS-37 (37-3b): this window's cluster is safe ⇒ Dry-run / Apply disabled with the reason. */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (reason line link). */
+  onOpenClusters?: () => void;
 }
 
 const BTN = "rounded border border-border px-2 py-0.5 text-fg hover:text-accent disabled:opacity-50";
@@ -33,7 +39,11 @@ export default function ApplyDocuments({
   api = defaultBatchApi,
   onClose,
   onApplyingChange,
+  safeCluster = false,
+  onOpenClusters,
 }: ApplyDocumentsProps): ReactElement {
+  const safeReasonId = useId();
+  const { nudge, live } = useSafeNudge();
   const { text, setText, state, dryRun, apply, canApply } = useBatch({
     clusterId,
     defaultNamespace: namespace,
@@ -58,19 +68,39 @@ export default function ApplyDocuments({
       <div data-testid="apply-docs-banner" className="flex items-center justify-between gap-2 border-b border-border bg-bg2 px-2 py-1 text-sm text-muted">
         <span className="min-w-0 truncate">{`Apply documents — ${context} · default namespace ${namespace}`}</span>
         <span className="flex shrink-0 items-center gap-2 text-xs">
-          <button type="button" data-testid="apply-docs-dryrun" disabled={blank || busy} onClick={() => dryRun()} className={BTN}>
+          <button
+            type="button"
+            data-testid="apply-docs-dryrun"
+            disabled={!safeCluster && (blank || busy)}
+            aria-disabled={safeCluster ? true : undefined}
+            aria-describedby={safeCluster ? safeReasonId : undefined}
+            onClick={() => (safeCluster ? nudge() : dryRun())}
+            className={`${BTN} ${safeCluster ? SAFE_DISABLED_CLASS : ""}`}
+          >
             Dry-run
           </button>
-          <button type="button" data-testid="apply-docs-apply" disabled={!canApply} onClick={apply} className={BTN}>
+          <button
+            type="button"
+            data-testid="apply-docs-apply"
+            disabled={!safeCluster && !canApply}
+            aria-disabled={safeCluster ? true : undefined}
+            aria-describedby={safeCluster ? safeReasonId : undefined}
+            onClick={safeCluster ? nudge : apply}
+            className={`${BTN} ${safeCluster ? SAFE_DISABLED_CLASS : ""}`}
+          >
             {dry !== null ? applyLabel(dry) : "Apply all"}
           </button>
           {onClose !== undefined && (
-            <button type="button" data-testid="apply-docs-close" onClick={onClose} className={BTN}>
-              Close
-            </button>
+            <IconButton icon="close" label="Close" data-testid="apply-docs-close" onClick={onClose} />
           )}
         </span>
       </div>
+      {safeCluster && (
+        <div className="border-b border-border px-2 py-1">
+          <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />
+          {live}
+        </div>
+      )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col border-r border-border">
           <textarea

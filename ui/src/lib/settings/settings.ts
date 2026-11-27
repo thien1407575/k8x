@@ -27,6 +27,7 @@ import { commands, events } from "../bindings";
 import { NAV_GROUP_IDS } from "../nav/tree";
 import { isGroupColors, isHexColor } from "../theme/groupColors";
 import type {
+  InspectorPodLayout,
   WindowsShell,
   ClusterSwitchPolicy,
   ConfigChanged,
@@ -64,7 +65,59 @@ export const SETTING_KEYS: readonly SettingKey[] = [
   "workbench.panel.pinned",
   "workbench.auxBar.pinned",
   "terminal.windowsShell",
+  "inspector.podLayout",
+  "inspector.rememberCollapsed",
+  "inspector.width",
+  "inspector.serviceEndpoints",
+  "inspector.sectionShortcuts",
+  "inspector.podRawJson",
+  "inspector.keepDeletedSnapshot",
+  "table.sortCycle",
+  "table.confirmTypeThreshold",
+  "table.hiddenRowsOnFilter",
+  "table.rowMenuHover",
 ];
+
+/** `table.confirmTypeThreshold` bounds (CS-35; same as Rust `TABLE_CONFIRM_TYPE_THRESHOLD_*`). */
+export const TABLE_CONFIRM_TYPE_THRESHOLD_MIN = 5;
+export const TABLE_CONFIRM_TYPE_THRESHOLD_MAX = 50;
+export const TABLE_CONFIRM_TYPE_THRESHOLD_DEFAULT = 10;
+
+/** `true` iff `value` is a valid `table.confirmTypeThreshold` (integer 0 or 5..=50). */
+export function isConfirmTypeThreshold(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    (value === 0 || (value >= TABLE_CONFIRM_TYPE_THRESHOLD_MIN && value <= TABLE_CONFIRM_TYPE_THRESHOLD_MAX))
+  );
+}
+
+/** Allowed values of the CS-35 enum keys (mirror of the Rust enums). */
+const TABLE_ENUM_VALUES = {
+  tableSortCycle: ["threeState", "twoState"],
+  tableHiddenRowsOnFilter: ["unselect", "keep"],
+  tableRowMenuHover: ["hover", "always"],
+} as const;
+const TABLE_ENUM_FIELDS = ["tableSortCycle", "tableHiddenRowsOnFilter", "tableRowMenuHover"] as const;
+
+/** `inspector.width` bounds (CS-34; same as Rust `INSPECTOR_WIDTH_*`). */
+export const INSPECTOR_WIDTH_MIN = 320;
+export const INSPECTOR_WIDTH_MAX = 640;
+export const INSPECTOR_WIDTH_DEFAULT = 400;
+
+/** Allowed `inspectorPodLayout` values (CS-34); the Record forces exhaustiveness vs bindings. */
+const INSPECTOR_POD_LAYOUT_SET: Readonly<Record<InspectorPodLayout, true>> = { sections: true, tabs: true };
+export const INSPECTOR_POD_LAYOUT_VALUES = Object.keys(INSPECTOR_POD_LAYOUT_SET) as readonly InspectorPodLayout[];
+
+/** `true` iff `value` is a valid `inspector.width` (integer 320..=640). */
+export function isInspectorWidth(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= INSPECTOR_WIDTH_MIN &&
+    value <= INSPECTOR_WIDTH_MAX
+  );
+}
 
 /** Allowed `terminalWindowsShell` values (CS-H10); the Record forces exhaustiveness vs bindings. */
 const WINDOWS_SHELL_SET: Readonly<Record<WindowsShell, true>> = { powershell: true, cmd: true, gitBash: true };
@@ -95,6 +148,17 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   workbenchPanelPinned: true,
   workbenchAuxBarPinned: true,
   terminalWindowsShell: "powershell",
+  inspectorPodLayout: "sections",
+  inspectorRememberCollapsed: true,
+  inspectorWidth: INSPECTOR_WIDTH_DEFAULT,
+  inspectorServiceEndpoints: true,
+  inspectorSectionShortcuts: false,
+  inspectorPodRawJson: false,
+  inspectorKeepDeletedSnapshot: true,
+  tableSortCycle: "threeState",
+  tableConfirmTypeThreshold: TABLE_CONFIRM_TYPE_THRESHOLD_DEFAULT,
+  tableHiddenRowsOnFilter: "unselect",
+  tableRowMenuHover: "hover",
 };
 
 /** Row labels (also the controls' accessible names). */
@@ -108,6 +172,17 @@ export const SETTING_LABELS: Readonly<Record<SettingKey, string>> = {
   "workbench.panel.pinned": "Pin panel",
   "workbench.auxBar.pinned": "Pin secondary side bar",
   "terminal.windowsShell": "Terminal shell",
+  "inspector.podLayout": "Pod inspector layout",
+  "inspector.rememberCollapsed": "Remember collapsed sections",
+  "inspector.width": "Inspector width",
+  "inspector.serviceEndpoints": "Show Service endpoints",
+  "inspector.sectionShortcuts": "Section shortcuts (Alt+1..9)",
+  "inspector.podRawJson": "Show Raw JSON for pods",
+  "inspector.keepDeletedSnapshot": "Keep snapshot of deleted objects",
+  "table.sortCycle": "Column sort cycle",
+  "table.confirmTypeThreshold": "Type count to confirm bulk delete above",
+  "table.hiddenRowsOnFilter": "Selected rows hidden by a filter",
+  "table.rowMenuHover": "Row action menu",
 };
 
 export const SETTINGS_EMPTY_PATCH = "settings patch is empty — set at least one key";
@@ -151,8 +226,17 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
   const values = s.values;
   if (typeof values !== "object" || values === null) return false;
   const v = values as Record<string, unknown>;
-  // Closed value set — exactly the nine known keys, typed (design D2; CS-H10).
-  if (Object.keys(v).length !== 9) return false;
+  // Closed value set — exactly the 20 known keys, typed (design D2; CS-H10; CS-34; CS-35).
+  if (Object.keys(v).length !== 20) return false;
+  if (typeof v.inspectorPodLayout !== "string" || !(INSPECTOR_POD_LAYOUT_VALUES as readonly string[]).includes(v.inspectorPodLayout)) {
+    return false;
+  }
+  if (!isInspectorWidth(v.inspectorWidth)) return false;
+  if (!INSPECTOR_BOOL_FIELDS.every((f) => typeof v[f] === "boolean")) return false;
+  for (const f of TABLE_ENUM_FIELDS) {
+    if (!(TABLE_ENUM_VALUES[f] as readonly unknown[]).includes(v[f])) return false;
+  }
+  if (!isConfirmTypeThreshold(v.tableConfirmTypeThreshold)) return false;
   if (typeof v.terminalWindowsShell !== "string" || !(WINDOWS_SHELL_VALUES as readonly string[]).includes(v.terminalWindowsShell)) {
     return false;
   }
@@ -176,6 +260,15 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
 
 /** Snapshot value field of each panel pin (CS-26 R-26-9). */
 const PIN_FIELDS = ["workbenchSideBarPinned", "workbenchPanelPinned", "workbenchAuxBarPinned"] as const;
+
+/** Snapshot value field of each CS-34 boolean `inspector.*` key. */
+const INSPECTOR_BOOL_FIELDS = [
+  "inspectorRememberCollapsed",
+  "inspectorServiceEndpoints",
+  "inspectorSectionShortcuts",
+  "inspectorPodRawJson",
+  "inspectorKeepDeletedSnapshot",
+] as const;
 
 /** `true` iff the patch turns typed delete confirmation OFF (needs a UI confirm). */
 export function weakensSafety(patch: SettingsPatch): boolean {
@@ -216,6 +309,17 @@ function patchKeys(patch: SettingsPatch): SettingKey[] {
   if (patch.workbenchPanelPinned != null) keys.push("workbench.panel.pinned");
   if (patch.workbenchAuxBarPinned != null) keys.push("workbench.auxBar.pinned");
   if (patch.terminalWindowsShell != null) keys.push("terminal.windowsShell");
+  if (patch.inspectorPodLayout != null) keys.push("inspector.podLayout");
+  if (patch.inspectorRememberCollapsed != null) keys.push("inspector.rememberCollapsed");
+  if (patch.inspectorWidth != null) keys.push("inspector.width");
+  if (patch.inspectorServiceEndpoints != null) keys.push("inspector.serviceEndpoints");
+  if (patch.inspectorSectionShortcuts != null) keys.push("inspector.sectionShortcuts");
+  if (patch.inspectorPodRawJson != null) keys.push("inspector.podRawJson");
+  if (patch.inspectorKeepDeletedSnapshot != null) keys.push("inspector.keepDeletedSnapshot");
+  if (patch.tableSortCycle != null) keys.push("table.sortCycle");
+  if (patch.tableConfirmTypeThreshold != null) keys.push("table.confirmTypeThreshold");
+  if (patch.tableHiddenRowsOnFilter != null) keys.push("table.hiddenRowsOnFilter");
+  if (patch.tableRowMenuHover != null) keys.push("table.rowMenuHover");
   return keys;
 }
 
@@ -283,12 +387,51 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsSnapsho
         throw { kind: "invalid", message: "pinned settings must be true or false" } satisfies IpcError;
       }
     }
+    // CS-34: validate every inspector.* value before writing anything (Rust rejects the whole patch).
+    const layout: unknown = patch.inspectorPodLayout;
+    if (layout != null && !(INSPECTOR_POD_LAYOUT_VALUES as readonly unknown[]).includes(layout)) {
+      throw { kind: "invalid", message: "inspectorPodLayout must be sections or tabs" } satisfies IpcError;
+    }
+    if (patch.inspectorWidth != null && !isInspectorWidth(patch.inspectorWidth)) {
+      throw { kind: "invalid", message: "inspectorWidth must be an integer from 320 to 640" } satisfies IpcError;
+    }
+    for (const f of INSPECTOR_BOOL_FIELDS) {
+      const flag: unknown = patch[f];
+      if (flag != null && typeof flag !== "boolean") {
+        throw { kind: "invalid", message: "pinned settings must be true or false" } satisfies IpcError;
+      }
+    }
+    // CS-35: validate every table.* value before writing anything (Rust rejects the whole patch).
+    for (const f of TABLE_ENUM_FIELDS) {
+      const value: unknown = patch[f];
+      if (value != null && !(TABLE_ENUM_VALUES[f] as readonly unknown[]).includes(value)) {
+        throw { kind: "invalid", message: "invalid table setting value" } satisfies IpcError;
+      }
+    }
+    if (patch.tableConfirmTypeThreshold != null && !isConfirmTypeThreshold(patch.tableConfirmTypeThreshold)) {
+      throw {
+        kind: "invalid",
+        message: "tableConfirmTypeThreshold must be 0 or an integer from 5 to 50",
+      } satisfies IpcError;
+    }
     if (patch.workbenchTheme != null) mockSnapshot.values.workbenchTheme = patch.workbenchTheme;
     if (patch.tableDensity != null) mockSnapshot.values.tableDensity = patch.tableDensity;
     if (patch.confirmTypedDelete != null) mockSnapshot.values.confirmTypedDelete = patch.confirmTypedDelete;
     if (patch.windowOnClusterSwitch != null) mockSnapshot.values.windowOnClusterSwitch = patch.windowOnClusterSwitch;
     if (groupColors !== null) mockSnapshot.values.workbenchGroupColors = groupColors;
     if (patch.terminalWindowsShell != null) mockSnapshot.values.terminalWindowsShell = patch.terminalWindowsShell;
+    if (patch.inspectorPodLayout != null) mockSnapshot.values.inspectorPodLayout = patch.inspectorPodLayout;
+    if (patch.inspectorWidth != null) mockSnapshot.values.inspectorWidth = patch.inspectorWidth;
+    for (const f of INSPECTOR_BOOL_FIELDS) {
+      const flag = patch[f];
+      if (flag != null) mockSnapshot.values[f] = flag;
+    }
+    if (patch.tableSortCycle != null) mockSnapshot.values.tableSortCycle = patch.tableSortCycle;
+    if (patch.tableConfirmTypeThreshold != null) {
+      mockSnapshot.values.tableConfirmTypeThreshold = patch.tableConfirmTypeThreshold;
+    }
+    if (patch.tableHiddenRowsOnFilter != null) mockSnapshot.values.tableHiddenRowsOnFilter = patch.tableHiddenRowsOnFilter;
+    if (patch.tableRowMenuHover != null) mockSnapshot.values.tableRowMenuHover = patch.tableRowMenuHover;
     for (const f of PIN_FIELDS) {
       const pin = patch[f];
       if (pin != null) mockSnapshot.values[f] = pin;
@@ -320,6 +463,29 @@ export async function resetSettings(keys: readonly SettingKey[]): Promise<Settin
       if (key === "workbench.panel.pinned") mockSnapshot.values.workbenchPanelPinned = true;
       if (key === "workbench.auxBar.pinned") mockSnapshot.values.workbenchAuxBarPinned = true;
       if (key === "terminal.windowsShell") mockSnapshot.values.terminalWindowsShell = DEFAULT_SETTINGS.terminalWindowsShell;
+      if (key === "inspector.podLayout") mockSnapshot.values.inspectorPodLayout = DEFAULT_SETTINGS.inspectorPodLayout;
+      if (key === "inspector.width") mockSnapshot.values.inspectorWidth = DEFAULT_SETTINGS.inspectorWidth;
+      if (key === "inspector.rememberCollapsed") {
+        mockSnapshot.values.inspectorRememberCollapsed = DEFAULT_SETTINGS.inspectorRememberCollapsed;
+      }
+      if (key === "inspector.serviceEndpoints") {
+        mockSnapshot.values.inspectorServiceEndpoints = DEFAULT_SETTINGS.inspectorServiceEndpoints;
+      }
+      if (key === "inspector.sectionShortcuts") {
+        mockSnapshot.values.inspectorSectionShortcuts = DEFAULT_SETTINGS.inspectorSectionShortcuts;
+      }
+      if (key === "inspector.podRawJson") mockSnapshot.values.inspectorPodRawJson = DEFAULT_SETTINGS.inspectorPodRawJson;
+      if (key === "inspector.keepDeletedSnapshot") {
+        mockSnapshot.values.inspectorKeepDeletedSnapshot = DEFAULT_SETTINGS.inspectorKeepDeletedSnapshot;
+      }
+      if (key === "table.sortCycle") mockSnapshot.values.tableSortCycle = DEFAULT_SETTINGS.tableSortCycle;
+      if (key === "table.confirmTypeThreshold") {
+        mockSnapshot.values.tableConfirmTypeThreshold = DEFAULT_SETTINGS.tableConfirmTypeThreshold;
+      }
+      if (key === "table.hiddenRowsOnFilter") {
+        mockSnapshot.values.tableHiddenRowsOnFilter = DEFAULT_SETTINGS.tableHiddenRowsOnFilter;
+      }
+      if (key === "table.rowMenuHover") mockSnapshot.values.tableRowMenuHover = DEFAULT_SETTINGS.tableRowMenuHover;
     }
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(normalized);

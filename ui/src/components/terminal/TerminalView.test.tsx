@@ -123,8 +123,6 @@ vi.mock("../../lib/terminal/ipc", async (importOriginal) => {
 });
 
 import { TerminalView } from "./TerminalView";
-import { PIN_BEST_EFFORT_NOTE, PIN_TOOLS_NOTE, PIN_USER_FILE_COMMANDS } from "../../lib/terminal/pin";
-import { TERMINAL_NEEDS_DESKTOP } from "../../lib/terminal/ipc";
 
 const terms = () => fake.terms as FakeTerm[];
 const sessions = () => fake.sessions as FakeSession[];
@@ -248,17 +246,7 @@ describe("TerminalView", () => {
     expect(screen.queryByTestId("terminal-pin-banner")).toBeNull();
   });
 
-  it("always offers 'About terminal pinning' with the best-effort notes (MUST 10)", async () => {
-    await mount();
-    const about = screen.getByTestId("terminal-about");
-    expect(about.tagName).toBe("DETAILS");
-    expect(about.textContent).toContain("About terminal pinning");
-    expect(PIN_BEST_EFFORT_NOTE).not.toBe("");
-    expect(about.textContent).toContain(PIN_BEST_EFFORT_NOTE);
-    expect(about.textContent).toContain(PIN_TOOLS_NOTE);
-    for (const c of PIN_USER_FILE_COMMANDS) expect(about.textContent).toContain(c);
-    expect((about.textContent ?? "").toLowerCase()).not.toMatch(/isolat|sandbox/);
-  });
+  // CS-51 I-2 (Opus ack, G2): the terminal-about <details> is replaced by the pin popover; same copy pinned in TerminalView.cs51.test.tsx.
 
   it("exit: clears the session, shows the code and Reopen starts a new shell", async () => {
     const { s, onSession } = await mount();
@@ -290,17 +278,14 @@ describe("TerminalView", () => {
     expect(terms()[0].disposed).toBe(true);
   });
 
+  // CS-51 I-1 (Opus ack, G2): the browser-demo TERMINAL_NEEDS_DESKTOP half moved to
+  // TerminalView.cs51.test.tsx (terminal-unavailable card); the generic failure half stays.
   it("open failure shows the error as text and starts nothing", async () => {
-    fake.openError = new Error(TERMINAL_NEEDS_DESKTOP);
-    render(<TerminalView activity={ACT} visible onSession={vi.fn()} />);
-    const err = await screen.findByTestId("terminal-error");
-    expect(err.textContent).toContain(TERMINAL_NEEDS_DESKTOP);
-    expect(sessions()).toHaveLength(0);
-
     fake.openError = { kind: "invalid", message: "context <x> is not in your kubeconfig" };
     render(<TerminalView activity={{ ...ACT, id: "a-8" }} visible onSession={vi.fn()} />);
     await waitFor(() =>
       expect(screen.getAllByTestId("terminal-error").some((e) => e.textContent?.includes("context <x>"))).toBe(true),
     );
+    expect(sessions()).toHaveLength(0);
   });
 });

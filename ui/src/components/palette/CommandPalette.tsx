@@ -391,7 +391,7 @@ export default function CommandPalette({
     <div className="fixed inset-0 z-50 flex justify-center pt-[12vh]">
       <div
         data-testid="palette-backdrop"
-        className="absolute inset-0 bg-bg/70"
+        className="absolute inset-0 bg-scrim/50"
         onClick={onClose}
       />
       <div

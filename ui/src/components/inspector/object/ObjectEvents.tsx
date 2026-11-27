@@ -38,6 +38,11 @@ export type ObjectEventsProps = {
   clusterId: string;
   target: ResourceRef;
   loadEvents: LoadObjectEvents;
+  /** CS-34-1c (additive): inside an `InspectorSection` the section owns the
+   *  heading, so the inner "Events" h3 is not rendered. */
+  embedded?: boolean;
+  /** CS-34-1c (additive): a change re-loads the events (header Refresh). */
+  reloadToken?: number;
 };
 
 /** Load state tagged with the target key it belongs to: a result (or a whole
@@ -47,7 +52,7 @@ type EventsState =
   | { key: string; phase: "ok"; events: KubeEvent[]; truncated: boolean }
   | { key: string; phase: "error" };
 
-export default function ObjectEvents({ clusterId, target, loadEvents }: ObjectEventsProps) {
+export default function ObjectEvents({ clusterId, target, loadEvents, embedded, reloadToken }: ObjectEventsProps) {
   const { group, version, resource, namespace, name } = target;
   // Value identity (JSON array — no separator collisions): a new object with
   // the same fields is the SAME target; any field change is a new one.
@@ -83,7 +88,7 @@ export default function ObjectEvents({ clusterId, target, loadEvents }: ObjectEv
     return () => {
       runRef.current += 1;
     };
-  }, [clusterId, group, version, resource, namespace, name, key, retryTick]);
+  }, [clusterId, group, version, resource, namespace, name, key, retryTick, reloadToken]);
 
   // A retarget renders loading IMMEDIATELY (the effect runs after paint):
   // the previous object's events are never shown under the new target.
@@ -138,11 +143,11 @@ export default function ObjectEvents({ clusterId, target, loadEvents }: ObjectEv
                 className="rounded border border-border bg-panel/50 px-2.5 py-1.5 text-xs"
               >
                 {/* Warning = text prefix + warn tone, never colour alone (D3). */}
-                <div className={`break-all ${warning ? "font-medium text-warn" : "text-fg"}`}>
+                <div className={`min-w-0 break-words ${warning ? "font-medium text-warn" : "text-fg"}`}>
                   {warning ? "Warning: " : ""}
                   {displayText(e.message)}
                 </div>
-                <div className="mt-0.5 break-all text-muted">
+                <div className="mt-0.5 min-w-0 break-words text-muted">
                   {/* CS-21-2d NIT: `type` is cluster text too — strip
                       control/bidi so it cannot visually reorder the line. */}
                   {sanitizeStripped(e.type)} · {displayText(e.reason)} · x{e.count} · {ageText(e.ageSecs)}
@@ -162,8 +167,12 @@ export default function ObjectEvents({ clusterId, target, loadEvents }: ObjectEv
   }
 
   return (
-    <section data-testid="object-events" aria-label="Events" className="flex flex-col gap-1.5 px-3 py-2">
-      <h3 className="text-xs font-medium uppercase tracking-wide text-faint">Events</h3>
+    <section
+      data-testid="object-events"
+      aria-label="Events"
+      className={`flex flex-col gap-1.5 ${embedded === true ? "" : "px-3 py-2"}`}
+    >
+      {embedded !== true && <h3 className="text-xs font-medium uppercase tracking-wide text-faint">Events</h3>}
       {body}
     </section>
   );

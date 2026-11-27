@@ -47,6 +47,7 @@ pub async fn pod_exec_open(
     // CS-23 F1: resolve the claim against this window's binding BEFORE any
     // connection/session lookup; the session owner records the resolved id.
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
 
     // Cluster must already be connected (never auto-connect, never
     // current-context). Clone the Arc and release the lock before any await.
@@ -113,6 +114,13 @@ pub async fn pod_exec_open(
             message: "pod exec session was closed while connecting — reconnect the cluster and retry"
                 .to_owned(),
         });
+    }
+    // CS-37 review 37-2 M-2: the cluster may have been flagged safe during the
+    // handshake. The session is registered now, so either the flag-on
+    // teardown (`close_cluster`) saw it or this re-check sees the new flag.
+    if let Err(refusal) = crate::safe_cluster::recheck_writable_after_register(&state, &cluster_id) {
+        let _ = manager.close(&window_label, &session_id).await;
+        return Err(refusal);
     }
     *lock(&id_slot) = Some(session_id.clone());
 

@@ -156,6 +156,16 @@ export type ShellAction =
    */
   | { type: "setColumns"; id: string; columns: PodColumnState }
   /**
+   * CS-43 (design §1): retarget the namespace pin of a `workloads` / `resources`
+   * tab IN PLACE (same tab id). `"*"` or an `isValidLayoutNamespace` name; an
+   * unknown id, another kind, an invalid or unchanged value → same state.
+   * `route` given → replaces the route (`""` removes the key); omitted keeps it.
+   * A collision with another tab's dedupe key focuses that tab and closes the
+   * current one (unpinned) or leaves the current one unchanged (pinned). Never
+   * touches `pinned`, `columns`, zone order; records no history entry.
+   */
+  | { type: "setNamespace"; id: string; namespace: string; route?: string }
+  /**
    * CS-26-4 (R-26-5, OQ-26-18): append a copy of a non-session tab right
    * after the source, pin both, focus the copy. No-op for session kinds /
    * `closeRequiresConfirm` tabs / unknown ids / a zone full of pinned tabs.
@@ -177,7 +187,14 @@ export type ShellAction =
    * `restoreContextLayout` (load / reload / reset). The state is already
    * validated by the layout projection; the reducer installs it verbatim.
    */
-  | { type: "restoreContextLayout"; state: ShellState };
+  | { type: "restoreContextLayout"; state: ShellState }
+  /**
+   * CS-53 (design §1a): retarget / re-scope a `helm` tab IN PLACE. `target` is
+   * `""` (release list) or `release/<ns>/<name>`; a single-namespace scope
+   * cannot hold a foreign release. Unknown id, another kind, invalid or
+   * unchanged input → same state. Never touches focus, history, recency, zones.
+   */
+  | { type: "setHelmView"; id: string; namespace: string; target: string };
 
 export function initialShellState(): ShellState {
   return {
@@ -667,6 +684,28 @@ function setRoute(state: ShellState, id: string, route: string): ShellState {
   return { ...state, activities: { ...state.activities, [id]: { ...activity, route } } };
 }
 
+/** CS-43 (design §1): in-place namespace retarget of a list tab. */
+function setNamespace(state: ShellState, id: string, namespace: string, route: string | undefined): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  if (activity.kind !== "workloads" && activity.kind !== "resources") return state;
+  if (typeof namespace !== "string" || !isValidLayoutNamespace(namespace)) return state;
+  if (route !== undefined && route.length > MAX_ACTIVITY_ROUTE_LENGTH) return state;
+  if (activity.namespace === namespace) return state;
+
+  const key = dedupeKey({ ...activity, namespace });
+  for (const otherId of state.zones[activity.zone].tabs) {
+    const other = state.activities[otherId];
+    if (otherId === id || other === undefined || dedupeKey(other) !== key) continue;
+    return activity.pinned ? withFocus(state, otherId) : withFocus(removeActivity(state, id), otherId);
+  }
+
+  const next: Activity = { ...activity, namespace };
+  if (route === "") delete next.route;
+  else if (route !== undefined) next.route = route;
+  return { ...state, activities: { ...state.activities, [id]: next } };
+}
+
 /** Deep equality of two CANONICAL column states (`undefined` ≡ `{}`). */
 function sameColumns(a: PodColumnState | undefined, b: PodColumnState): boolean {
   const ah = a?.hidden ?? [];
@@ -820,6 +859,8 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return setRoute(state, action.id, action.route);
     case "setColumns":
       return setColumns(state, action.id, action.columns);
+    case "setNamespace":
+      return setNamespace(state, action.id, action.namespace, action.route);
     case "duplicate":
       return duplicateTab(state, action.id);
     // CS-31 (31-3): split / group / pop-out / seed actions.
@@ -837,7 +878,45 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return adoptSeed(state, action.seed, action.clusterId);
     case "restoreContextLayout":
       return action.state;
+    case "setHelmView":
+      return setHelmView(state, action.id, action.namespace, action.target);
   }
+}
+
+/**
+ * CS-53 (design §1a): id of the first `main` helm tab of `clusterId` +
+ * `namespace`, whatever its target; `null` when none.
+ */
+export function findHelmTab(state: ShellState, clusterId: string, namespace: string): string | null {
+  for (const id of state.zones.main.tabs) {
+    const a = state.activities[id];
+    if (a !== undefined && a.kind === "helm" && a.clusterId === clusterId && a.namespace === namespace) return id;
+  }
+  return null;
+}
+
+/** `release/<ns>/<name>` → `<ns>`; `null` when `target` is not a valid release target. */
+function helmReleaseNamespace(target: string): string | null {
+  if (!isValidLayoutTarget(target)) return null;
+  const parts = target.split("/");
+  if (parts.length !== 3 || parts[0] !== "release" || parts[2] === "") return null;
+  if (parts[1] === "*" || !isValidLayoutNamespace(parts[1])) return null;
+  return parts[1];
+}
+
+/** CS-53: retarget / re-scope a helm tab in place; refusals return the SAME state. */
+function setHelmView(state: ShellState, id: string, namespace: string, target: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined || activity.kind !== "helm") return state;
+  if (typeof namespace !== "string" || !isValidLayoutNamespace(namespace)) return state;
+  if (typeof target !== "string") return state;
+  if (target !== "") {
+    const releaseNs = helmReleaseNamespace(target);
+    if (releaseNs === null) return state;
+    if (namespace !== "*" && releaseNs !== namespace) return state;
+  }
+  if (activity.namespace === namespace && activity.target === target) return state;
+  return { ...state, activities: { ...state.activities, [id]: { ...activity, namespace, target } } };
 }
 
 /**

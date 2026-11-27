@@ -138,8 +138,8 @@ describe("App — pods usage columns (CS-17 Step B)", () => {
       allNamespaces: false,
       labelSelector: null,
     });
-    expect(await screen.findByRole("columnheader", { name: "CPU (metrics-server)" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "MEM (metrics-server)" })).toBeTruthy();
+    expect(await screen.findByRole("columnheader", { name: "CPU" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "MEM" })).toBeTruthy();
     expect(screen.getByTestId(`pod-cpu-${POD.name}`).textContent).toBe("140m");
   });
 
@@ -173,13 +173,14 @@ describe("App — pods usage columns (CS-17 Step B)", () => {
     );
   });
 
-  it("a cluster without metrics-server: columns hidden + one notice", async () => {
+  it("a cluster without metrics-server: columns kept with dashes + one notice (CS-40 D2)", async () => {
     fake.unavailableClusters.add("prod-eu-west");
     render(<App />);
     await connectTo("prod-eu-west");
     const notice = await screen.findByTestId("pods-usage-notice");
     expect(notice.textContent).toContain(`metrics-server not available — ${MOCK_METRICS_HINT}`);
-    expect(screen.queryByRole("columnheader", { name: "CPU (metrics-server)" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "CPU" }).getAttribute("title")).toBe("Requires metrics-server");
+    expect(screen.getByTestId(`pod-cpu-${POD.name}`).textContent).toBe("—");
     expect(screen.getByText(POD.name)).toBeTruthy();
   });
 
@@ -214,6 +215,9 @@ describe("App — inspector usage (CS-17 Step B)", () => {
     await connectTo("prod-eu-west");
     fireEvent.click(within(zone("main")).getByText(POD.name));
     fireEvent.keyDown(grid(), { key: "Enter" });
+    // CS-34 (design.md "Default open sections"): Usage is closed by default; open it first.
+    const toggle = await within(zone("right")).findByTestId("section-usage-toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
     const usage = await within(zone("right")).findByTestId("inspector-usage");
     await waitFor(() => expect(fake.usages).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]));
     expect(await within(usage).findByTestId("inspector-usage-cpu-total")).toBeTruthy();

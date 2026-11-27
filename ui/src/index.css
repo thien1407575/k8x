@@ -6,7 +6,11 @@
    Contrast policy: WCAG 2.2 AA in BOTH themes — every text token >= 4.5:1 on
    every surface, focus ring / scrollbar thumb >= 3:1 (index.css.test.ts). */
 @theme {
+  /* cs-45: minimum pointer target (min-h-hit / min-w-hit); a size, no theme override. */
+  --spacing-hit: 24px;
   --color-bg: #0d1015;
+  /* cs-49: modal backdrop; alpha comes from the class modifier (bg-scrim/50). */
+  --color-scrim: #000000;
   --color-bg2: #12161d;
   --color-panel: #161b23;
   --color-panel2: #1b212b;
@@ -62,6 +66,14 @@ body,
   height: 100%;
 }
 
+/* The app shell is a fixed-height desktop window: panes (Inspector, tables,
+   logs) own their scrolling. The document itself never scrolls, so a long
+   pane never adds a second, window-level vertical scrollbar. */
+html,
+body {
+  overflow: hidden;
+}
+
 body {
   margin: 0;
   background: var(--color-bg);
@@ -99,6 +111,17 @@ tr.err > td {
   flex-direction: column;
   flex: 1 1 0%;
   min-height: 0;
+  background: var(--color-bg);
+}
+
+/* CS-51: the unavailable card fills the panel on the page background, so no
+   strip of another colour (xterm host, banner) can show. */
+.terminal-unavailable {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  background: var(--color-bg);
 }
 
 .terminal-view .terminal-host {
@@ -177,6 +200,7 @@ tr.err > td {
   :root[data-theme="k8x-light"] {
     color-scheme: light;
     --color-bg: #ffffff;
+    --color-scrim: #0f1720;
     --color-bg2: #f6f8fa;
     --color-panel: #f0f3f6;
     --color-panel2: #e8ecf0;

@@ -24,6 +24,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+import { refusalText } from "../../lib/safeCluster/refusalCopy";
 import { podContainers, type IpcError, type PodContainers } from "../../lib/api";
 import {
   LogSessions,
@@ -45,7 +46,9 @@ const NO_MATCHES: MatchSet = { lines: [], capped: false };
 /** Shown when a search run exceeds its time budget (security review H1). */
 const SEARCH_TOO_SLOW = "search stopped: this pattern is too slow on these lines — simplify it";
 import type { Activity } from "../../lib/shell/activity";
-import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
+import { detectLogLevel, LEVEL_CLASS, LEVEL_TAG } from "../../lib/logs/level";
+import { formatLogTs } from "../../lib/logs/timestamp";
 
 /** Default `tailLines` of a new logs tab. */
 export const DEFAULT_TAIL_LINES = 500;
@@ -79,6 +82,12 @@ export type LogsViewProps = {
   loadContainers?: (clusterId: string, namespace: string, pod: string) => Promise<PodContainers>;
   /** Scroll viewport height (px) — also the virtualizer `initialRect`. */
   viewportHeight?: number;
+  /**
+   * CS-34-6 (cs-34-inspector-ux design.md §34-6, additive): requested
+   * container; `seq` changes on each request. Boot uses it when listed (else
+   * the default); a new `seq` after boot restarts on that container.
+   */
+  containerRequest?: { name: string; seq: number };
 };
 
 /** Container option label: `name` / `name (init)` / `name (ephemeral)`. */
@@ -91,6 +100,7 @@ export default function LogsView({
   sessions,
   loadContainers = podContainers,
   viewportHeight = LOGS_VIEWPORT_HEIGHT,
+  containerRequest,
 }: LogsViewProps) {
   const pod = podOfTarget(activity.target) ?? "";
   const target = useMemo<LogTarget>(
@@ -124,6 +134,10 @@ export default function LogsView({
   /** Boot runs once per instance (StrictMode-safe); remounts skip it. */
   const bootRef = useRef(false);
   const prevTotalRef = useRef(0);
+  /** Latest `containerRequest` (read by boot) and the last `seq` acted on. */
+  const requestRef = useRef(containerRequest);
+  requestRef.current = containerRequest;
+  const handledSeqRef = useRef<number | null>(null);
 
   /** Load the picker data, then start the session (store-owned, survives unmount). */
   const boot = useCallback(() => {
@@ -133,8 +147,11 @@ export default function LogsView({
         setContainers(pc);
         setContainerError(null);
         setLoadingContainers(false);
+        const req = requestRef.current;
+        const listed = req !== undefined && pc.containers.some((c) => c.name === req.name);
+        if (req !== undefined) handledSeqRef.current = req.seq;
         return sessions.start(activity.id, target, {
-          container: pc.defaultContainer ?? pc.containers[0]?.name ?? "",
+          container: listed && req !== undefined ? req.name : (pc.defaultContainer ?? pc.containers[0]?.name ?? ""),
           previous: false,
           tailLines: DEFAULT_TAIL_LINES,
           sinceSeconds: null,
@@ -168,6 +185,18 @@ export default function LogsView({
     },
     [snap, containers, sessions, activity.id, target],
   );
+
+  // A new request `seq` after boot restarts the session on that container
+  // (same as picking it). While boot is in flight it consumes the request.
+  const hasSession = snap !== undefined;
+  const reqName = containerRequest?.name;
+  const reqSeq = containerRequest?.seq;
+  useEffect(() => {
+    if (reqName === undefined || reqSeq === undefined || !hasSession) return;
+    if (handledSeqRef.current === reqSeq) return;
+    handledSeqRef.current = reqSeq;
+    if (snap?.options.container !== reqName) restart({ container: reqName });
+  }, [reqName, reqSeq, hasSession]);
 
   // ---- search (compiled once per query; matched on the sanitized text) -----
   const queryResult = useMemo(
@@ -321,12 +350,19 @@ export default function LogsView({
     dropped: snap?.buffer.dropped ?? 0,
   });
 
-  const buttonClass =
-    "rounded border border-border px-2 py-0.5 text-muted hover:border-border2 hover:text-fg";
   const selectClass = "rounded border border-border bg-panel px-1 py-0.5 text-fg";
 
   return (
     <div data-testid="logs-view" className="flex min-h-0 flex-1 flex-col text-xs">
+      {/* Target header — what these logs belong to, at body size. */}
+      <div
+        data-testid="logs-target"
+        className="flex items-center gap-2 border-b border-border px-3 py-1 text-xs"
+      >
+        <span className="mono text-muted">{activity.target}</span>
+        <span className="text-faint">{`· ${activity.namespace}`}</span>
+      </div>
+
       {/* Toolbar — stream options (restart) + display toggles (no restart). */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-bg2/50 px-3 py-1.5">
         <select
@@ -342,17 +378,14 @@ export default function LogsView({
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          aria-label="Previous container"
+        <IconButton
+          icon="history"
+          label="Previous container"
           aria-pressed={previous}
           disabled={previousDisabled}
           title={previousDisabled ? "Container has not restarted — no previous instance" : undefined}
-          className={`${buttonClass} disabled:opacity-50`}
           onClick={() => restart({ previous: !previous })}
-        >
-          Previous
-        </button>
+        />
         <select
           aria-label="Tail lines"
           className={selectClass}
@@ -389,46 +422,47 @@ export default function LogsView({
           })}
         </select>
         {tail !== null && (
-          <button
-            type="button"
+          <IconButton
+            icon="load-older"
+            label="Load older lines"
             data-testid="logs-load-older"
-            className={buttonClass}
             onClick={() => restart({ tailLines: Math.min(tail * 4, MAX_TAIL_LINES) })}
-          >
-            Load older
-          </button>
+          />
         )}
         <span className="mx-1 text-border2" aria-hidden="true">
           |
         </span>
-        <button
-          type="button"
+        <IconButton
+          icon="follow"
+          label="Follow"
           data-testid="logs-follow"
           aria-pressed={follow}
-          className={buttonClass}
           onClick={() => (follow ? setFollow(false) : resumeFollow())}
-        >
-          Follow
-        </button>
-        <button
-          type="button"
-          aria-label="Wrap lines"
+        />
+        <IconButton
+          icon="wrap"
+          label="Wrap lines"
           aria-pressed={wrap}
-          className={buttonClass}
           onClick={() => setWrap((w) => !w)}
-        >
-          Wrap
-        </button>
-        <button
-          type="button"
-          aria-label="Show timestamps"
+        />
+        <IconButton
+          icon="clock"
+          label="Show timestamps"
           aria-pressed={showTs}
-          className={buttonClass}
           onClick={() => setShowTs((t) => !t)}
-        >
-          Timestamps
-        </button>
+        />
       </div>
+
+      {previous && (
+        <div
+          role="status"
+          data-testid="logs-previous-banner"
+          className="border-b border-border bg-panel px-3 py-1 text-xs text-muted"
+        >
+          Previous instance of {options?.container ?? ""} · restarted{" "}
+          {selectedRow?.restartCount ?? 0} times
+        </div>
+      )}
 
       {/* Search row — literal default, regex through the CS-06 ReDoS guard. */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
@@ -442,31 +476,14 @@ export default function LogsView({
           onChange={(e) => applySearch(e.target.value, regexMode)}
           onKeyDown={onSearchKeyDown}
         />
-        <button
-          type="button"
-          aria-label="Regular expression"
+        <IconButton
+          icon="regex"
+          label="Regular expression"
           aria-pressed={regexMode}
-          className={buttonClass}
           onClick={() => applySearch(search, !regexMode)}
-        >
-          .*
-        </button>
-        <button
-          type="button"
-          aria-label="Previous match"
-          className={buttonClass}
-          onClick={() => step(-1)}
-        >
-          <Icon name="arrow-up" />
-        </button>
-        <button
-          type="button"
-          aria-label="Next match"
-          className={buttonClass}
-          onClick={() => step(1)}
-        >
-          <Icon name="arrow-down" />
-        </button>
+        />
+        <IconButton icon="arrow-up" label="Previous match" onClick={() => step(-1)} />
+        <IconButton icon="arrow-down" label="Next match" onClick={() => step(1)} />
         {query !== null && (
           <span data-testid="logs-match-count" className="tabular-nums text-muted">
             {`${matchIndex + 1}/${matchSet.lines.length}`}
@@ -491,18 +508,18 @@ export default function LogsView({
               <p className="font-medium text-err">{error.reason}</p>
               <p className="mt-1 text-muted">{error.hint}</p>
             </>
+          ) : error.kind === "safeCluster" ? (
+            <p className="font-medium text-err">{refusalText(error.contextName, error.reason)}</p>
           ) : (
             <p className="font-medium text-err">{error.message}</p>
           )}
           <div className="mt-2">
-            <button
-              type="button"
+            <IconButton
+              icon="restart"
+              label="Restart"
               data-testid="logs-restart"
-              className={buttonClass}
               onClick={() => (containerError !== null ? boot() : restart({}))}
-            >
-              Restart
-            </button>
+            />
           </div>
         </div>
       )}
@@ -516,14 +533,12 @@ export default function LogsView({
             {phase.reason === "eof" ? "Stream ended" : "Stream stopped"}
           </p>
           <div className="mt-2">
-            <button
-              type="button"
+            <IconButton
+              icon="restart"
+              label="Restart"
               data-testid="logs-restart"
-              className={buttonClass}
               onClick={() => restart({})}
-            >
-              Restart
-            </button>
+            />
           </div>
         </div>
       )}
@@ -555,10 +570,12 @@ export default function LogsView({
                 query !== null
                   ? highlightSegments(line.text, query)
                   : [{ text: line.text, hit: false }];
+              const level = detectLogLevel(line.text);
               return (
                 <div
                   key={line.n}
                   data-testid="log-line"
+                  data-level={level ?? undefined}
                   className="flex items-start gap-2 px-2"
                   style={{
                     position: "absolute",
@@ -570,12 +587,24 @@ export default function LogsView({
                   }}
                 >
                   {showTs && line.ts !== null && (
-                    <span data-testid="log-ts" className="mono shrink-0 text-faint">
-                      {line.ts}
+                    <span
+                      data-testid="log-ts"
+                      className="mono shrink-0 text-faint"
+                      title={formatLogTs(line.ts).full}
+                    >
+                      {formatLogTs(line.ts).short}
                     </span>
                   )}
+                  <span className="mono shrink-0 font-semibold" style={{ width: "4ch" }}>
+                    {level !== null && (
+                      <span data-testid="log-level" className={LEVEL_CLASS[level]}>
+                        {LEVEL_TAG[level]}
+                      </span>
+                    )}
+                  </span>
                   <span
-                    className={`mono min-w-0 flex-1 ${wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`}
+                    data-testid="log-msg"
+                    className={`mono min-w-0 flex-1 ${level === "error" ? "text-err " : ""}${wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`}
                   >
                     {segments.map((seg, i) =>
                       seg.hit ? (

@@ -33,6 +33,7 @@ import { getTarget, parseTargetInput, setTarget } from "../../lib/metrics/promTa
 import { useHistory, type LoadHistory } from "../../lib/metrics/useHistory";
 import HistoryChart from "../metrics/HistoryChart";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 
 export type LoadDiscover = (clusterId: string) => Promise<PromDiscovery>;
 
@@ -48,6 +49,8 @@ export type InspectorHistoryProps = {
   loadHistory?: LoadHistory;
   /** Clipboard writer; default `copyText` of `lib/clipboard`. */
   copy?: (text: string) => Promise<void>;
+  /** CS-34-1b (additive): the heading is the surrounding `InspectorSection`'s, so the inner h3 is omitted. */
+  embedded?: boolean;
 };
 
 /** No spinner / skeleton flash for fast loads (ui-ux §4). */
@@ -121,6 +124,7 @@ function InspectorHistoryInner({
   loadDiscover = prometheusDiscover,
   loadHistory,
   copy = copyText,
+  embedded,
 }: InspectorHistoryProps) {
   const [, rerender] = useState(0);
   const target = getTarget(clusterId);
@@ -416,21 +420,19 @@ function InspectorHistoryInner({
             {history.promql !== "" && (
               <div className="mt-1 flex flex-col gap-1">
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                  <IconButton
+                    icon="copy"
+                    label="Copy PromQL"
                     data-testid="history-copy-promql"
                     onClick={() => copyQuery(history.promql)}
-                    className={BTN}
-                  >
-                    Copy PromQL
-                  </button>
+                  />
                   <span data-testid="history-copy-status" role="status" className="text-muted">
                     {copyStatus}
                   </span>
                 </div>
                 <details>
                   <summary className="cursor-pointer text-muted">show query</summary>
-                  <code data-testid="history-promql" className="mono mt-1 block break-all text-fg">
+                  <code data-testid="history-promql" className="mono mt-1 block [overflow-wrap:anywhere] text-fg">
                     {history.promql}
                   </code>
                 </details>
@@ -522,7 +524,7 @@ function InspectorHistoryInner({
   return (
     <section data-testid="inspector-history" aria-label="History">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-medium text-muted">History</h3>
+        {embedded === true ? <span /> : <h3 className="font-medium text-muted">History</h3>}
         {target !== null && !throttleNone && (
           <button
             type="button"

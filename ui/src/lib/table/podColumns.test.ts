@@ -20,7 +20,21 @@ import {
 
 describe("podColumns — constants", () => {
   it("ids in table order; name is the only non-hideable column; width bounds", () => {
-    expect(POD_COLUMN_IDS).toEqual(["status", "name", "namespace", "ready", "restarts", "cpu", "mem", "node", "ip", "age"]);
+    expect(POD_COLUMN_IDS).toEqual([
+      "status",
+      "name",
+      "namespace",
+      "ready",
+      "restarts",
+      "warning",
+      "cpu",
+      "mem",
+      "ports",
+      "node",
+      "ip",
+      "age",
+      "logs",
+    ]); // CS-40 integrity-ack I-1: ports + logs added
     expect(HIDEABLE_POD_COLUMNS).toEqual(POD_COLUMN_IDS.filter((id) => id !== "name"));
     expect([MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH]).toEqual([48, 640]);
   });

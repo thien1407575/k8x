@@ -55,6 +55,7 @@ import { LAYOUT_COMMAND_IDS, LAYOUT_COMMANDS } from "./layout";
 import { HELM_COMMAND_IDS, HELM_COMMANDS } from "./helm";
 import { TOPOLOGY_COMMAND_IDS, TOPOLOGY_COMMANDS } from "./topology";
 import { APPLY_DOCUMENTS_COMMAND_IDS, APPLY_DOCUMENTS_COMMANDS } from "./applyDocuments";
+import { SAFE_CLUSTER_COMMAND_IDS, SAFE_CLUSTER_COMMANDS } from "./safeCluster";
 
 export const COMMAND_IDS = [
   // CS-33 (33-3a): the three Helm commands are PREPENDED (indices 0-2) because
@@ -64,6 +65,8 @@ export const COMMAND_IDS = [
   ...TOPOLOGY_COMMAND_IDS,
   // CS-33 (33-3c): `yaml.applyDocuments` follows at index 4.
   ...APPLY_DOCUMENTS_COMMAND_IDS,
+  // CS-37 (37-3a): `cluster.toggleSafe`, `settings.openClusters` at indices 5-6.
+  ...SAFE_CLUSTER_COMMAND_IDS,
   "workbench.showPalette",
   "workbench.quickOpen",
   "workbench.switchContext",
@@ -113,7 +116,7 @@ export const COMMAND_IDS = [
 export type CommandId = (typeof COMMAND_IDS)[number];
 
 /** `domain.verb` camelCase (ui-shell §6.1); domains allowed in P1. */
-export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table|terminal|helm|topology|yaml)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
+export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table|terminal|helm|topology|yaml|cluster|settings)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
 
 export const COMMAND_SOURCES = ["keyboard", "palette", "menu", "agent"] as const;
 /**
@@ -236,6 +239,8 @@ export const COMMANDS: readonly CommandDescriptor[] = [
   ...TOPOLOGY_COMMANDS,
   // CS-33 (33-3c): Apply-documents descriptor at index 4.
   ...APPLY_DOCUMENTS_COMMANDS,
+  // CS-37 (37-3a): safe cluster descriptors at indices 5-6 (agentAllowed:false).
+  ...SAFE_CLUSTER_COMMANDS,
   {
     id: "workbench.showPalette",
     title: "Show Command Palette",

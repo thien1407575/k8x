@@ -5,8 +5,10 @@
  * §podColumns — frozen; test `podColumns.test.ts`):
  * - Column ids are the base pods columns in table order. `name` is the row
  *   identity: never hideable (at least one column always stays visible).
- *   Label columns (`-L`, `--show-labels`) and the actions column are NOT
+ *   Label columns (`-L`, `--show-labels`) and the row-menu column are NOT
  *   managed here (the filter owns them) — never hidden, never resized.
+ *   CS-40: `ports` and `logs` are managed columns; `logs` (icon column) is
+ *   hideable but never resized (no handle, no stored width).
  * - A state is plain data, safe to keep on a shell activity (CS-07 will
  *   persist it — every untrusted input goes through
  *   {@link normalizeColumnState}). Canonical form:
@@ -25,11 +27,14 @@ export const POD_COLUMN_IDS = [
   "namespace",
   "ready",
   "restarts",
+  "warning",
   "cpu",
   "mem",
+  "ports",
   "node",
   "ip",
   "age",
+  "logs",
 ] as const;
 export type PodColumnId = (typeof POD_COLUMN_IDS)[number];
 
@@ -43,12 +48,21 @@ export const POD_COLUMN_LABELS: Readonly<Record<PodColumnId, string>> = {
   namespace: "Namespace",
   ready: "Ready",
   restarts: "Restarts",
-  cpu: "CPU (metrics-server)",
-  mem: "MEM (metrics-server)",
+  warning: "Warning",
+  cpu: "CPU",
+  mem: "MEM",
+  ports: "Ports",
   node: "Node",
   ip: "IP",
   age: "Age",
+  logs: "Logs",
 };
+
+/**
+ * CS-40: icon column — no resize handle and no stored width. Its table header
+ * stays the visually-hidden `Actions` text (the menu label is `Logs`).
+ */
+const NON_RESIZABLE_POD_COLUMNS: readonly PodColumnId[] = ["logs"];
 
 /** Every id except `name` (POD_COLUMN_IDS order). */
 export const HIDEABLE_POD_COLUMNS: readonly PodColumnId[] = POD_COLUMN_IDS.filter((id) => id !== "name");
@@ -114,7 +128,7 @@ export function toggleColumnHidden(state: PodColumnState, id: PodColumnId): PodC
  * integer and clamped to [MIN, MAX]; equal to the stored width → `state`.
  */
 export function setColumnWidth(state: PodColumnState, id: PodColumnId, width: number): PodColumnState {
-  if (!isPodColumnId(id) || !Number.isFinite(width)) return state;
+  if (!isPodColumnId(id) || NON_RESIZABLE_POD_COLUMNS.includes(id) || !Number.isFinite(width)) return state;
   const clamped = clampWidth(width);
   const widths = state.widths ?? {};
   if (widths[id] === clamped) return state;
@@ -169,7 +183,7 @@ export function normalizeColumnState(input: unknown): PodColumnState | null {
   const widths: Partial<Record<PodColumnId, number>> = {};
   if (isPlainObject(rawWidths)) {
     for (const key of Object.keys(rawWidths)) {
-      if (!isPodColumnId(key) || !Object.hasOwn(rawWidths, key)) continue;
+      if (!isPodColumnId(key) || NON_RESIZABLE_POD_COLUMNS.includes(key) || !Object.hasOwn(rawWidths, key)) continue;
       const value = rawWidths[key];
       if (typeof value !== "number" || !Number.isFinite(value)) continue;
       widths[key] = clampWidth(value);

@@ -24,7 +24,8 @@ describe("PodsTable — logs entry point (CS-15)", () => {
     expect(buttons).toHaveLength(PODS.length);
     const target = screen.getByRole("button", { name: `Logs for ${PODS[1].name}` });
     expect(target.getAttribute("type")).toBe("button");
-    expect(target.textContent).toBe("Logs");
+    expect(target.textContent).toBe("");
+    expect(target.querySelector('svg[data-icon="logs"]')).not.toBeNull();
     fireEvent.click(target);
     expect(onOpenLogs).toHaveBeenCalledTimes(1);
     expect(onOpenLogs.mock.calls[0][0]).toMatchObject({ name: PODS[1].name, namespace: PODS[1].namespace });

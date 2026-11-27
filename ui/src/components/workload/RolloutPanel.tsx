@@ -16,8 +16,9 @@
  *   - Esc / X close; mock mode: no panel entry (button disabled with
  *     `WORKLOAD_NEEDS_DESKTOP`).
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { isMockMode } from "../../lib/api";
+import { SafeReason, SAFE_DISABLED_CLASS, useSafeNudge } from "../mutation/ResourceActions";
 import {
   WORKLOAD_NEEDS_DESKTOP,
   opsAccess,
@@ -47,6 +48,10 @@ export type RolloutPanelProps = {
   checkAccess?: typeof opsAccess;
   /** Status poll interval; default 2000 (design D5). */
   pollMs?: number;
+  /** CS-37: effective safe flag of this window's cluster (Undo to is gated). */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (the reason line link). */
+  onOpenClusters?: () => void;
 };
 
 /** Identity of one panel target — field values, never object identity. */
@@ -86,7 +91,11 @@ export default function RolloutPanel({
   loadHistory = rolloutHistory,
   checkAccess = opsAccess,
   pollMs = 2000,
+  safeCluster = false,
+  onOpenClusters,
 }: RolloutPanelProps): ReactElement {
+  const safeReasonId = `${useId()}-safe-reason`;
+  const { nudge, live } = useSafeNudge();
   const key = checkKey(clusterId, target);
   const [status, setStatus] = useState<StatusState>({ key, data: null, failed: false });
   const [hist, setHist] = useState<HistoryState>({ key, phase: "loading", data: null, error: null });
@@ -245,6 +254,8 @@ export default function RolloutPanel({
         className="flex flex-col gap-2"
       >
         <h3 className="font-semibold text-faint">HISTORY</h3>
+        {safeCluster && <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />}
+        {safeCluster && live}
         {undoDenied && (
           <p id="rollout-undo-denied" data-testid="rollout-undo-denied" className="text-err">
             {opsAccessReason("undo", target)}
@@ -312,10 +323,11 @@ export default function RolloutPanel({
                         type="button"
                         data-testid={`rollout-undo-${rev.revision}`}
                         aria-label={`Undo to revision ${rev.revision}${paused ? " (Deployment is paused)" : ""}`}
-                        aria-describedby={undoDenied ? "rollout-undo-denied" : undefined}
+                        aria-describedby={safeCluster ? safeReasonId : undoDenied ? "rollout-undo-denied" : undefined}
                         disabled={undoDisabled}
-                        onClick={() => onUndo(rev)}
-                        className={NEUTRAL_BUTTON}
+                        aria-disabled={safeCluster ? true : undefined}
+                        onClick={() => (safeCluster ? nudge() : onUndo(rev))}
+                        className={`${NEUTRAL_BUTTON} ${safeCluster ? SAFE_DISABLED_CLASS : ""}`}
                       >
                         Undo to
                       </button>
@@ -341,22 +353,34 @@ export default function RolloutPanel({
 
 export type RolloutButtonProps = {
   onClick: () => void;
+  /** CS-37: effective safe flag of this window's cluster. */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (the reason line link). */
+  onOpenClusters?: () => void;
 };
 
 /** Toolbar entry `Rollout…` — enabled regardless of undo access (a read). */
-export function RolloutButton({ onClick }: RolloutButtonProps): ReactElement {
+export function RolloutButton({ onClick, safeCluster = false, onOpenClusters }: RolloutButtonProps): ReactElement {
   const mock = isMockMode();
+  const safeReasonId = `${useId()}-safe-reason`;
+  const { nudge, live } = useSafeNudge();
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
       <button
         type="button"
         data-testid="rollout-open"
         disabled={mock}
-        onClick={onClick}
-        className="rounded border border-border px-2 py-0.5 text-xs text-muted hover:text-accent disabled:opacity-50"
+        aria-disabled={safeCluster ? true : undefined}
+        aria-describedby={safeCluster ? safeReasonId : undefined}
+        onClick={safeCluster ? nudge : onClick}
+        className={`rounded border border-border px-2 py-0.5 text-xs text-muted disabled:opacity-50 ${
+          safeCluster ? SAFE_DISABLED_CLASS : "hover:text-accent"
+        }`}
       >
         Rollout…
       </button>
+      {safeCluster && <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />}
+      {safeCluster && live}
       {mock && (
         <span data-testid="rollout-open-mock" className="text-xs text-muted">
           {WORKLOAD_NEEDS_DESKTOP}

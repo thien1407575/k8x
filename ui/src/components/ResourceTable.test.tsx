@@ -143,7 +143,7 @@ describe("ResourceTable — first page", () => {
     });
     expect(discover).not.toHaveBeenCalled();
     expect(headers()).toEqual(["Name", "Ready", "Up-to-date", "Available", "Age"]);
-    expect(screen.getByTestId("resource-title").textContent).toContain("apps/v1/deployments");
+    expect(screen.getByTestId("resource-title").textContent).toContain("Deployments");
     expect(screen.getByTestId("resource-scope").textContent).toBe("namespace: checkout");
     expect(screen.getByTestId("resource-count").textContent).toBe("2 rows");
     expect(screen.getByTestId("resource-freshness").textContent).toBe("updated 0s ago");
@@ -273,7 +273,8 @@ describe("ResourceTable — paging (UXR-10)", () => {
 });
 
 describe("ResourceTable — errors (§7)", () => {
-  it("403 names the verb/resource and the hint; Retry reloads", async () => {
+  // Superseded by CS-35 (35-1, P18): a 403 offers no Retry; the header Refresh reloads.
+  it("403 names the verb/resource and the hint; no Retry, Refresh reloads", async () => {
     let fail = true;
     const list = vi.fn<ListTableFn>(async (args) => {
       if (fail) throw { kind: "k8s", code: 403, reason: "Forbidden", hint: "RBAC: you cannot list deployments" } satisfies IpcError;
@@ -284,8 +285,9 @@ describe("ResourceTable — errors (§7)", () => {
     expect(err.getAttribute("role")).toBe("alert");
     expect(err.textContent).toContain("Forbidden — cannot list deployments");
     expect(err.textContent).toContain("RBAC: you cannot list deployments");
+    expect(screen.queryByTestId("resource-retry")).toBeNull();
     fail = false;
-    fireEvent.click(screen.getByTestId("resource-retry"));
+    fireEvent.click(screen.getByTestId("resource-refresh"));
     expect(await screen.findByText("r-0")).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(2);
   });

@@ -16,8 +16,9 @@
  *   - CordonDialog reuses the CS-12 MutationDialog shell (Confirm-only,
  *     no typed phrase — maintainer ruling 2026-11-16).
  */
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { isMockMode } from "../../lib/api";
+import { SafeReason, SAFE_DISABLED_CLASS, useSafeNudge } from "../mutation/ResourceActions";
 import type { MutationDone, executeMutation, prepareMutation } from "../../lib/mutation/mutation";
 import MutationDialog from "../mutation/MutationDialog";
 import {
@@ -41,6 +42,10 @@ export type NodeActionsProps = {
   unschedulable?: boolean | null;
   checkAccess?: typeof opsAccess;
   onAction: (kind: OpsKind) => void;
+  /** CS-37: effective safe flag of this window's cluster. */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (the reason line link). */
+  onOpenClusters?: () => void;
 };
 
 /** Identity of one access check — field values, never object identity. */
@@ -69,7 +74,11 @@ export default function NodeActions({
   unschedulable,
   checkAccess = opsAccess,
   onAction,
+  safeCluster = false,
+  onOpenClusters,
 }: NodeActionsProps): ReactElement | null {
+  const safeReasonId = `${useId()}-safe-reason`;
+  const { nudge, live } = useSafeNudge();
   const actions = opsActionsFor(target, unschedulable);
   const mock = isMockMode();
   const key = checkKey(clusterId, target);
@@ -116,9 +125,12 @@ export default function NodeActions({
               type="button"
               data-testid={`node-action-${kind}`}
               disabled={mock || pending || denied}
-              aria-describedby={denied ? reasonId : undefined}
-              onClick={() => onAction(kind)}
-              className="rounded border border-border px-2 py-0.5 text-xs text-muted hover:text-accent disabled:opacity-50"
+              aria-disabled={safeCluster ? true : undefined}
+              aria-describedby={safeCluster ? safeReasonId : denied ? reasonId : undefined}
+              onClick={() => (safeCluster ? nudge() : onAction(kind))}
+              className={`rounded border border-border px-2 py-0.5 text-xs text-muted disabled:opacity-50 ${
+                safeCluster ? SAFE_DISABLED_CLASS : "hover:text-accent"
+              }`}
             >
               {BUTTON_LABEL[kind]}
             </button>
@@ -130,6 +142,8 @@ export default function NodeActions({
           </span>
         );
       })}
+      {safeCluster && <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />}
+      {safeCluster && live}
       {pending && (
         <span role="status" className="text-xs text-muted">
           Checking permissions…

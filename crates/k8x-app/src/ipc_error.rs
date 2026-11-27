@@ -25,6 +25,23 @@ pub enum IpcError {
     /// cancelled by the user, superseded, or its window reloaded/closed).
     /// Additive — UI treats it as "back to No cluster", never an error frame.
     Cancelled { message: String },
+    /// CS-37: a write was refused by the safe cluster guard (DECISIONS #55).
+    /// `context_name` is the kube context (cluster key, not a secret); the UI
+    /// builds the copy from `reason` and never shows a server message.
+    SafeCluster {
+        #[serde(rename = "contextName")]
+        context_name: String,
+        reason: k8x_config::safe_cluster::SafeClusterReason,
+    },
+}
+
+impl From<k8x_config::safe_cluster::SafeClusterRefusal> for IpcError {
+    fn from(refusal: k8x_config::safe_cluster::SafeClusterRefusal) -> Self {
+        IpcError::SafeCluster {
+            context_name: refusal.context_name,
+            reason: refusal.reason,
+        }
+    }
 }
 
 /// Map the shared taxonomy 1-1 (design.md). `PolicyDenied` cannot occur in

@@ -56,7 +56,11 @@ function setup(over: Partial<Activity> = {}, onClose: () => void = () => {}) {
 describe("ObjectInspector with loadObject + loadEvents", () => {
   it("renders ObjectBody (overview + JSON + events) and never calls loadManifest", async () => {
     const { loadManifest, loadObject, loadEvents } = setup();
+    await screen.findByTestId("object-body-overview");
+    // CS-46 integrity-ack: Raw JSON is the YAML tab and Events its own tab; select each, then assert.
+    fireEvent.click(screen.getByRole("tab", { name: "YAML" }));
     expect(await screen.findByTestId("object-body-json")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
     await screen.findByTestId("object-events-empty");
     expect(screen.queryByTestId("object-inspector-manifest")).toBeNull();
     expect(loadManifest).not.toHaveBeenCalled();
@@ -69,7 +73,7 @@ describe("ObjectInspector with loadObject + loadEvents", () => {
   it("header and Esc/close still work", async () => {
     const onClose = vi.fn();
     setup({}, onClose);
-    await screen.findByTestId("object-body-json");
+    await screen.findByTestId("object-body-overview");
     expect(screen.getByTestId("object-inspector-name").textContent).toBe("web");
     fireEvent.click(screen.getByTestId("object-inspector-close"));
     expect(onClose).toHaveBeenCalledTimes(1);
