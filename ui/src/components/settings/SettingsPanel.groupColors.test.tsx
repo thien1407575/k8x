@@ -48,9 +48,8 @@ describe("SettingsPanel - Tab colors (CS-26)", () => {
     for (const id of NAV_GROUP_IDS) {
       expect(row(id).textContent).toContain(NAV_GROUP_LABELS[id]);
       expect(input(id).type).toBe("color");
-      const swatch = within(row(id)).getByTestId(`group-color-swatch-${id}`);
-      expect(swatch.getAttribute("aria-hidden")).toBe("true");
-      expect(swatch.getAttribute("style") ?? "").toContain(`var(--color-group-${id})`);
+      // CS-52 I-3: the redundant swatch dot is gone; the colour input shows the colour.
+      expect(within(row(id)).queryByTestId(`group-color-swatch-${id}`)).toBeNull();
     }
   });
 
