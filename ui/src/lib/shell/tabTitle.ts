@@ -97,6 +97,13 @@ export function tabTitleParts(activity: Activity, opts?: { namespaced: boolean }
       if (/^\d+$/.test(t)) return { kindShort: meta.short, name: `${ns} (${t})`, colorVar: meta.colorVar };
       return { kindShort: meta.short, name: t, colorVar: meta.colorVar };
     }
+    case "helm": {
+      // CS-53: main line = release name for `release/<ns>/<name>`, else the scope.
+      const meta = toolKindMeta(activity.kind);
+      const rel = activity.target.split("/");
+      const name = rel.length === 3 && rel[0] === "release" && rel[2] !== "" ? rel[2] : namespaceName(activity.namespace);
+      return { kindShort: "helm", name, colorVar: meta.colorVar };
+    }
     default: {
       // Tool tabs: `term` for terminal, `app` for the rest; neutral colour.
       const meta = toolKindMeta(activity.kind);
