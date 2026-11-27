@@ -165,6 +165,18 @@ describe("ResourceTable Health column (CS-47 47-3)", () => {
     expect(headerNames()).toEqual(["Name", "Ready", "Age"]);
   });
 
+  it("(g) auto-paged next pages do not refetch events: one read for the list view", async () => {
+    listResourceTable.mockResolvedValue(eventsPage([]));
+    mount("apps/v1/deployments", (args) =>
+      args.continueToken === null
+        ? { ...DEPLOYMENTS(args), continueToken: "t1" }
+        : { ...DEPLOYMENTS(args), rows: [row("zed", ["zed", "1/1", "1", "1", "1d"])], continueToken: null },
+    );
+    await waitFor(() => expect(screen.getAllByTestId("resource-row")).toHaveLength(5));
+    expect(healthCell("zed")?.textContent).toContain("Healthy");
+    expect(eventCalls()).toHaveLength(1);
+  });
+
   it("(f) default order puts Health before Age", async () => {
     listResourceTable.mockResolvedValue(eventsPage([]));
     mount("apps/v1/deployments", DEPLOYMENTS);
