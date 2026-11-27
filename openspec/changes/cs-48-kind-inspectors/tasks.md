@@ -42,8 +42,8 @@ Allowed files:
 - `ui/src/components/inspector/object/KindBlocks.test.tsx` (extend; implementer-owned)
 
 Tasks:
-- [ ] 2.1 `pvc-binding`, `pv-binding`, `sc-overview` (labels `Reclaim policy`, `Binding mode`; `default` chip from the annotation), `sa-secrets` per the red test and `mockup.html`.
-- [ ] 2.2 Used-by / bound-by are NOT built (design §9 Q1). No placeholder UI that implies they exist.
+- [x] 2.1 `pvc-binding`, `pv-binding`, `sc-overview` (labels `Reclaim policy`, `Binding mode`; `default` chip from the annotation), `sa-secrets` per the red test and `mockup.html`.
+- [x] 2.2 Used-by / bound-by are NOT built (design §9 Q1). No placeholder UI that implies they exist.
 
 Checks: `just ui-check`. DoD: the PVC / PV / StorageClass / ServiceAccount describes of `kindBlocks.storage.test.ts` green.
 
