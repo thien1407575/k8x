@@ -141,7 +141,7 @@ import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableColumn, T
 import { EMPTY_FILTER, parseFilter, type FilterAst } from "../lib/filter/parse";
 import { startPoll, type PollStatus } from "../lib/live/poll";
 import type { Activity } from "../lib/shell/activity";
-import { rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
+import { rowKey, showNamespaceColumn, visibleColumns, type TableState } from "../lib/discovery/table";
 import {
   describeResourceError,
   emptyText,
@@ -176,7 +176,12 @@ import { rowDomId, stableRowKey } from "../lib/table/rowId";
 import { applyColumnPrefs } from "../lib/table/columns";
 import { loadColumnPrefs, resetColumnPrefs, saveColumnPrefs, type ColumnPrefs } from "../lib/layout/columnPrefs";
 import { ariaSortOf, nextSort, sortTableRows, type HeaderSort, type SortCycleSetting, type SortType } from "../lib/table/sortCycle";
-import { toneOfReady, toneOfStatus, type Tone } from "../lib/table/statusTone";
+import { TONE_RANK, toneOfReady, toneOfStatus, type Tone } from "../lib/table/statusTone";
+import { workloadKindOf, type WorkloadHealth, type WorkloadKind } from "../lib/inspect/workload/health";
+import { rowHealthOf } from "../lib/inspect/workload/rowHealth";
+import { warningsFor } from "../lib/inspect/workload/related";
+import { useWarningEvents, type WarningEvents } from "../lib/inspect/workload/useWarningEvents";
+import HealthChip from "./inspector/workload/HealthChip";
 import { bulkKindsFor, type BulkItem } from "../lib/mutation/bulk";
 import type { ResourceRef } from "../lib/mutation/mutation";
 import FilterBar from "./FilterBar";
@@ -332,6 +337,61 @@ function sortTypeOf(name: string, type: string): SortType {
   return "text";
 }
 
+/** CS-47 (47-3): the synthetic list column of the five workload kinds (never an `extraColumns` entry). */
+const HEALTH_COLUMN = "Health";
+
+type HealthView = { table: TableState; healthIdx: number; healthOfRow: ReadonlyMap<TableRow, WorkloadHealth> };
+
+/**
+ * CS-47 (47-3, design §7): `table` plus one synthetic Health column before Age (last when there is no Age),
+ * so column prefs, wide toggle, filter and header sort treat it like any column. Cell data only plus the
+ * list's Warning events; a row whose cells give no opinion keeps an empty cell. Other kinds: unchanged.
+ */
+function withHealthColumn(table: TableState | null, kind: WorkloadKind | null, events: WarningEvents): HealthView | null {
+  if (table === null || kind === null) return null;
+  const at = table.columns.findIndex((c) => c.name.toLowerCase() === "age");
+  const healthIdx = at < 0 ? table.columns.length : at;
+  const names = table.columns.map((c) => c.name);
+  const healthOfRow = new Map<TableRow, WorkloadHealth>();
+  const rows = table.rows.map((r) => {
+    const warnings =
+      events.status === "ready" ? warningsFor(events.columns, events.rows, { kind, name: r.name, namespace: r.namespace ?? null }) : null;
+    const h = rowHealthOf(kind, names, r.cells, warnings);
+    const cells = [...r.cells];
+    while (cells.length < healthIdx) cells.push(null);
+    cells.splice(healthIdx, 0, h === null ? null : h.label);
+    const next: TableRow = { ...r, cells };
+    if (h !== null) healthOfRow.set(next, h);
+    return next;
+  });
+  const columns = [...table.columns];
+  columns.splice(healthIdx, 0, { name: HEALTH_COLUMN, type: "string", format: "", priority: 0, description: "Workload health from the list cells and recent Warning events" });
+  return { table: { ...table, columns, rows }, healthIdx, healthOfRow };
+}
+
+/** Health cell: chip (icon + text + tone) or the empty glyph when the row gives no opinion. */
+function renderHealthCell(h: WorkloadHealth | undefined): ReactNode {
+  if (h === undefined) return displayCell(null);
+  return <HealthChip tone={h.tone} label={h.label} title={h.reasons.length > 0 ? h.reasons.join("; ") : undefined} />;
+}
+
+const HEALTH_TONE_RANK ={ err: TONE_RANK.err, warn: TONE_RANK.warn, info: TONE_RANK.info, ok: TONE_RANK.ok, muted: TONE_RANK.neutral } as const;
+
+/** Header sort of the Health column: severity (`TONE_RANK`), rows without an opinion last in both directions. */
+function sortByHealth(rows: readonly TableRow[], dir: "asc" | "desc", healthOfRow: ReadonlyMap<TableRow, WorkloadHealth>): TableRow[] {
+  const sign = dir === "asc" ? 1 : -1;
+  const text = (s: string | null | undefined): string => (s ?? "").toLowerCase();
+  return [...rows].sort((a, b) => {
+    const ha = healthOfRow.get(a);
+    const hb = healthOfRow.get(b);
+    if (ha === undefined || hb === undefined) return ha === hb ? 0 : ha === undefined ? 1 : -1;
+    const c = sign * (HEALTH_TONE_RANK[ha.tone] - HEALTH_TONE_RANK[hb.tone]);
+    if (c !== 0) return c;
+    const ns = text(a.namespace).localeCompare(text(b.namespace));
+    return ns !== 0 ? ns : text(a.name).localeCompare(text(b.name));
+  });
+}
+
 /** CS-35 (35-4): one page per namespace (requested order) -> one page, rows de-duplicated by uid. */
 function mergeNamespacePages(pages: readonly ResourceTablePage[]): ResourceTablePage {
   const first = pages[0];
@@ -434,6 +494,18 @@ export default function ResourceTable({
     return () => window.clearInterval(id);
   }, []);
 
+  // CS-47 (47-3): one Warning-events refetch per FIRST page that lands after the mount page (poll, refresh,
+  // reload, filter change) - never per auto-paged `next` page.
+  const [healthTick, setHealthTick] = useState(0);
+  const firstPageSeenRef = useRef(false);
+  const bumpHealthTick = (): void => {
+    if (!firstPageSeenRef.current) {
+      firstPageSeenRef.current = true;
+      return;
+    }
+    if (mountedRef.current) setHealthTick((t) => t + 1);
+  };
+
   // ---- request sequencing ---------------------------------------------------
   const requestPage = (args: ListTableArgs, gen: number): void => {
     void listTable(args).then(
@@ -466,6 +538,7 @@ export default function ResourceTable({
     void fetchFirst(plan).then(
       (page) => {
         dispatch({ type: "page", gen, page, atMs: now() });
+        bumpHealthTick();
       },
       (err: unknown) => {
         dispatch({ type: "failed", gen, error: err });
@@ -486,6 +559,7 @@ export default function ResourceTable({
     if (!mountedRef.current || cur.gen !== before.gen || cur.pending !== null) return;
     const started = dispatch({ type: "start", keep: true });
     dispatch({ type: "page", gen: started.gen, page, atMs: now() });
+    bumpHealthTick();
   };
   useEffect(() => {
     const handle = startPoll({
@@ -596,7 +670,22 @@ export default function ResourceTable({
   };
 
   // ---- displayed rows -------------------------------------------------------
-  const table = load.table;
+  // CS-47 (47-3): workload lists get one synthetic Health column. One bounded, fail-soft Warning-events
+  // read per scope (none for other kinds); it refetches when the list itself refreshes.
+  const workloadKind = workloadKindOf(kindKey);
+  const eventsNamespace = nsList !== null || appliedPlan.allNamespaces ? null : appliedPlan.namespace;
+  const warningEvents = useWarningEvents({
+    clusterId: target?.clusterId ?? "",
+    namespace: eventsNamespace,
+    tick: healthTick,
+    enabled: workloadKind !== null && target !== null,
+  });
+  const healthView = useMemo(
+    () => withHealthColumn(load.table, workloadKind, warningEvents),
+    [load.table, workloadKind, warningEvents],
+  );
+  const table = healthView === null ? load.table : healthView.table;
+  const healthIdx = healthView === null ? -1 : healthView.healthIdx;
   const effectiveWide = wideToggle || appliedPlan.wide;
   const visible = useMemo(
     () => (table === null ? [] : visibleColumns(table.columns, effectiveWide)),
@@ -607,10 +696,12 @@ export default function ResourceTable({
     () => {
       if (table === null) return [];
       // CS-35 (35-9): Job / CronJob open with their curated columns (Wide and saved prefs still win).
-      const extras = effectiveWide ? null : defaultColumnIndices(kindKey, table.columns);
+      const curated = effectiveWide ? null : defaultColumnIndices(kindKey, table.columns);
+      // CS-47: the synthetic Health column is default-visible next to a curated set too (still hideable via prefs).
+      const extras = curated !== null && healthIdx >= 0 ? [...curated, healthIdx].sort((a, b) => a - b) : curated;
       return applyColumnPrefs(table.columns.map((c) => c.name), extras ?? visible, colPrefs);
     },
-    [table, visible, colPrefs, effectiveWide, kindKey],
+    [table, visible, colPrefs, effectiveWide, kindKey, healthIdx],
   );
   const shownNames = table === null ? [] : shownCols.map((i) => table.columns[i].name);
   const onToggleColumn = (name: string): void => {
@@ -665,7 +756,12 @@ export default function ResourceTable({
       kindKey === "v1/events" && headerSort === null && appliedPlan.sort === null && table !== null
         ? eventsDefaultSort(table.columns, serverRows)
         : serverRows;
-    const base = headerSort === null ? dflt : sortTableRows(serverRows, headerSort);
+    const base =
+      headerSort === null
+        ? dflt
+        : healthView !== null && headerSort.col === healthIdx
+          ? sortByHealth(serverRows, headerSort.dir, healthView.healthOfRow)
+          : sortTableRows(serverRows, headerSort);
     if (extraColumns === undefined || extraSort === null) return base;
     const header = extraColumns.headers.find((h) => h.id === extraSort.id && h.sortable);
     if (header === undefined) return base;
@@ -674,7 +770,7 @@ export default function ResourceTable({
     const decorated = base.map((row) => ({ row, value: extraColumns.sortValue(row, header.id) }));
     decorated.sort((a, b) => compareUsage(a.value, b.value, extraSort.dir));
     return decorated.map((d) => d.row);
-  }, [serverRows, extraColumns, extraSort, headerSort, kindKey, appliedPlan.sort, table]);
+  }, [serverRows, extraColumns, extraSort, headerSort, kindKey, appliedPlan.sort, table, healthView, healthIdx]);
 
   // CS-21-2a (R4): the columns actually rendered right now — `visible` indices
   // resolved against the table, in header order, WITHOUT the optional
@@ -1089,7 +1185,9 @@ export default function ResourceTable({
                       key={i}
                       className={`${isMonoColumn(table.columns[i].name) ? "mono " : ""}px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
                     >
-                      {renderCell(table.columns[i].name, row.cells[i] ?? null, kindKey)}
+                      {healthView !== null && i === healthIdx
+                        ? renderHealthCell(healthView.healthOfRow.get(row))
+                        : renderCell(table.columns[i].name, row.cells[i] ?? null, kindKey)}
                     </td>
                   ))}
                   {/* CS-29a (29-4): one extra cell per header — text only. */}

@@ -4,8 +4,8 @@
  * `rootHealth` is merged on the root; the overlay never improves a `bad` node; no events call
  * for a graph without workload nodes; a failed events read leaves the graph as loaded.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import type { TopologyResult, TopologyRoot } from "../../lib/api";
 import { DEP, POD_A, RESULT_FULL, TOPO_FULL, node } from "../../lib/topology/fixtures";
 import { healthLabel } from "../../lib/topology/layout";
@@ -44,7 +44,7 @@ const withDepHealth = (health: "ok" | "bad"): TopologyResult => ({
 });
 const labelOf = (id: string) => screen.getByTestId(`topo-node-${id}`).getAttribute("aria-label") ?? "";
 
-beforeEach(() => listResourceTable.mockReset());
+afterEach(() => listResourceTable.mockReset());
 
 describe("TopologyPanel health overlay (CS-47 47-3)", () => {
   it("(d) Deployment node is warn when the pod graph is ok but a Warning event exists", async () => {
@@ -91,12 +91,17 @@ describe("TopologyPanel health overlay (CS-47 47-3)", () => {
   });
 
   it("a failed events read leaves the graph as loaded (no error UI)", async () => {
-    listResourceTable.mockRejectedValue(new Error("boom"));
+    // Real IPC failures reject with a plain `{ kind, message }` object (see TopologyPanel.test "error").
+    listResourceTable.mockRejectedValue({ kind: "forbidden", message: "events denied" });
     render(<TopologyPanel clusterId="c1" context="x" namespace="shop" root={ROOT} api={apiOf(withDepHealth("ok"))} onOpenNode={vi.fn()} />);
     await screen.findByTestId("topology-graph");
-    await waitFor(() => expect(listResourceTable).toHaveBeenCalled());
+    await waitFor(() => expect(listResourceTable.mock.calls.length).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
     expect(labelOf(DEP.id)).toContain(healthLabel("ok"));
     expect(screen.queryByTestId("topo-error")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("a graph without workload nodes makes no events call", async () => {

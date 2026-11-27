@@ -498,6 +498,7 @@ function ObjectInspectorInner({
           root={topology.root}
           api={topology.api}
           onOpenNode={topology.onOpenNode}
+          rootHealth={wHealth === null ? undefined : { id: `${topology.root.kind}/${topology.root.name}`, tone: wHealth.tone }}
         />
       </div>
     ) : null;
@@ -674,6 +675,7 @@ function ObjectInspectorInner({
                 root={topology.root}
                 api={topology.api}
                 onOpenNode={topology.onOpenNode}
+                rootHealth={wHealth === null ? undefined : { id: `${topology.root.kind}/${topology.root.name}`, tone: wHealth.tone }}
               />
             </div>
           )}
