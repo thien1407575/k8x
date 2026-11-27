@@ -31,7 +31,7 @@ Reviewer: Claude Opus, self-approval per DECISIONS #52. Zone C only (no Zone A/B
 4. Rebase each slice on `p1-integration`: App.tsx overlaps CS-43/44/52/53/54; ResourceTable CS-43/44; PodsTable CS-44; Icon.tsx/index.css CS-51; SettingsPanel CS-52.
 
 ## Rulings on open questions (provisional; maintainer pending where noted)
-OQ-1 Evict: slot dormant (prop-gated); Zone B backend slice later. OQ-2 CS-39 quick chip: remove (one entry per surface, as the approved 2026-11-26 critique asks); supersedes the 2026-11-25 amendment -> maintainer pending. OQ-3 Restart test churn: lead supersede commit. OQ-4 Scrim: hex token + `/50` modifier; confirm alpha at first demo.
+OQ-1 Evict: slot dormant (prop-gated); Zone B backend slice later. OQ-2 CS-39 quick chip: remove (one entry per surface, as the approved 2026-11-26 critique asks); supersedes the 2026-11-25 amendment -> **maintainer APPROVED 2026-11-27** ("cho phép bỏ chip quick-forward"). OQ-3 Restart test churn: lead supersede commit. OQ-4 Scrim: hex token + `/50` modifier; confirm alpha at first demo.
 
 VERDICT: APPROVED
 Reviewed-Commit: 39fcd2cb079a6ad24038b1b6d4c48adbe29673b4
