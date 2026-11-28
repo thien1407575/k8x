@@ -260,7 +260,7 @@ pub async fn cluster_connect(
     // A kubeconfig read error must not record a name-less entry (that would
     // silently disable cluster-name detection): forget the context instead,
     // so the guard refuses it (`unavailable`) until a reconnect (37-2 L-2).
-    match crate::safe_cluster::kube_cluster_name(&result.id).await {
+    match crate::safe_cluster::kube_cluster_name(&state.settings, &result.id).await {
         Ok(kube_cluster) => crate::safe_cluster::record_connected(&state, &result.id, kube_cluster),
         Err(_) => crate::safe_cluster::forget_connected(&state, &result.id),
     }

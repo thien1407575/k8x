@@ -1972,6 +1972,30 @@ impl MergedKubeconfig {
         })
     }
 
+    /// `(context name, kubeconfig cluster name)` of every listed context, base
+    /// and extra sources alike, in list order (first wins, like
+    /// [`Self::connectable`]); an empty cluster name is `None`. The safe-cluster
+    /// index reads cluster names from here so auto-detection covers every
+    /// source the app connects with.
+    #[must_use]
+    pub fn context_clusters(&self) -> Vec<(String, Option<String>)> {
+        self.contexts
+            .iter()
+            .map(|c| (c.name.clone(), Some(c.cluster.clone()).filter(|s| !s.is_empty())))
+            .collect()
+    }
+
+    /// Kubeconfig cluster name of `context`: `None` when the context is not
+    /// listed (callers fail closed), `Some(None)` when it is listed without a
+    /// cluster name.
+    #[must_use]
+    pub fn cluster_of(&self, context: &str) -> Option<Option<String>> {
+        self.contexts
+            .iter()
+            .find(|c| c.name == context)
+            .map(|c| Some(c.cluster.clone()).filter(|s| !s.is_empty()))
+    }
+
     fn extra_files(&self, terminal_only: bool) -> Vec<PathBuf> {
         self.parsed
             .iter()
