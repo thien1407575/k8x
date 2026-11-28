@@ -10,7 +10,7 @@ Lanes (DECISIONS #46, `queue.sh`): 36-1 and 36-4 = Rust lane (Zone A: Opus write
 - [x] G1 fix round 2 (response to `security-design-review-r2.md`): C1-C4 resolved in the spec and pinned by red tests; N5 and the N7 proposal text folded in (design.md, "G1 fix round 2" section). C5, C7 and the rest of C6 keep their later gates.
 - [x] G1 re-check of C1 (Fable, at 33df9f2): APPROVED_WITH_CONDITIONS, N1 closed; conditions F1-F5 + OQ-13 folded into the spec (2ee7cfe, design.md "Fable C1 re-check" table) and pinned by red tests (Opus G1 2026-11-26).
 - [ ] Opus writes `design-review.md` (only Opus writes it). No implementation before that.
-- [ ] G2 per #46 after the last slice.
+- [x] G2 per #46 after the last slice: `security-review-g2.md` (Fable, APPROVED_WITH_CONDITIONS @30ad206b; G5 8c4aa235).
 
 ## Opus / maintainer items (not slice work)
 
@@ -64,7 +64,7 @@ Allowed files (exact):
 Done: `window_f1_guard`, `kubeconfig_sources_ipc_guard` and `cs36_agent_crates_*` green; `kubeconfig_sources_get` re-reads files on every call (no cache) through the reload gate; adding a source whose report is not `Ok` is rejected with the static `add_error_for` text; a window that is already connected keeps its client when a source disappears; `just check`; Opus review.
 
 - [x] 36-3 implemented (Sonnet, UI lane, 2026-11-27): a4483d8d helpers, 03ba905c integrity-ack, ddadad98 api + index, d023e778 [red] component tests, 64a59777 section + picker, dab6d0a5 wiring; evidence `evidence/EVD-cs-36-kubeconfig-import-2.txt`. `sources.test.ts` 46/46, new component tests 39/39, `just ui-check` green, `BASE_REF=fe70d76e just guard` OK. Open: Sonnet review against `ui-quality-checklist.md`; keyboard-only and two-theme pass (manual); drag-and-drop omitted (no spike); the paste UI stays a disabled disclosure until 36-4.
-- [ ] 36-2 implemented (Sonnet, 2026-11-27): dc068e96 [red], 71b860c4 [green]; evidence `evidence/EVD-cs-36-kubeconfig-import-1.txt`. NOT ticked as done: blocked on Opus items (1) `window_lifecycle_guard.rs` contradicts `cs36_connect_wiring_uses_connectable_not_connect_with` (needs `connect_with(` vs forbids it), (2) `safe_cluster_guard.rs` NOT_GUARDED needs the six commands, (3) safe-cluster cluster-name gap for extra-source contexts (`safe_cluster.rs`), (4) `sha2` substring lint vs `sha256`. `just check` cannot pass until 36-4 lands the `sources_paste.rs` items.
+- [x] 36-2 implemented (Sonnet, 2026-11-27): dc068e96 [red], 71b860c4 [green]; evidence `evidence/EVD-cs-36-kubeconfig-import-1.txt`. Ticked at G2 (2026-11-28): items (1)/(2) resolved by the 36-4 inventory lines (guards green, `window_lifecycle_guard` included), (3) fixed by 1b45db48, (4) skipped (no false positive); review record = `security-review-g2.md` (covers 36-2 and 36-3). Original note: blocked on Opus items (1) `window_lifecycle_guard.rs` contradicts `cs36_connect_wiring_uses_connectable_not_connect_with` (needs `connect_with(` vs forbids it), (2) `safe_cluster_guard.rs` NOT_GUARDED needs the six commands, (3) safe-cluster cluster-name gap for extra-source contexts (`safe_cluster.rs`), (4) `sha2` substring lint vs `sha256`. `just check` cannot pass until 36-4 lands the `sources_paste.rs` items.
 
 ## 36-3 UI: Settings > Kubeconfig sources, trust block, picker label, empty state (Zone C — Sonnet; after 36-2 bindings)
 
@@ -128,7 +128,7 @@ Counts are `#[test]` functions; `cfg`-gated tests only compile on their platform
 - [x] Item 4 (R3 nit) 1381d068: `COM0`, `LPT0` added to `RESERVED_DEVICE_NAMES`.
 - ec314c68: the lookup is named `kube_cluster_for` (`cluster_of(` is banned in k8x-app by `window_f1_guard`).
 - Results: `CARGO_BUILD_JOBS=2 just check` fmt + clippy + nextest 2205/2205 green, stops at cargo-deny RUSTSEC-2026-0600 only (pre-existing, openssl-tls). `BASE_REF=2376b363 just guard`: zone-guard listed, test-integrity OK.
-- Out-of-list files: `crates/k8x-app/src/safe_cluster.rs`, `crates/k8x-app/src/commands.rs`, the two new test files above.
+- Out-of-list files: `crates/k8x-app/src/safe_cluster.rs`, `crates/k8x-app/src/commands.rs`, the two new test files above; from 36-4: `crates/k8x-app/src/lib.rs`, `crates/k8x-config/tests/safe_cluster_guard.rs`; G5: `crates/k8x-kube/tests/sources_paste.rs` (integrity-ack). PR needs the `integrity-ack` label.
 
 | Test file | Tests | Red because (verified) | Notes |
 |---|---|---|---|
