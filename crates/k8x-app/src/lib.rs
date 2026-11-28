@@ -19,6 +19,7 @@ pub mod discovery;
 pub mod helm;
 pub mod inspect;
 pub mod ipc_error;
+pub mod kubeconfig_sources;
 pub mod layout;
 pub mod lifecycle;
 pub mod logs;
@@ -88,6 +89,13 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::resource_watch_pods,
             commands::resource_unwatch,
             commands::cluster_server_version,
+            kubeconfig_sources::kubeconfig_sources_get,
+            kubeconfig_sources::kubeconfig_source_add,
+            kubeconfig_sources::kubeconfig_source_remove,
+            kubeconfig_sources::kubeconfig_source_trust,
+            kubeconfig_sources::kubeconfig_source_untrust,
+            kubeconfig_sources::kubeconfig_source_program_detail,
+            kubeconfig_sources::kubeconfig_source_create_from_paste,
             logs::logs_start,
             logs::logs_ack,
             logs::logs_stop,

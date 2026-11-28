@@ -29,7 +29,7 @@ use k8x_config::safe_cluster::{
 use k8x_core::K8xError;
 
 use crate::ipc_error::IpcError;
-use crate::settings::SettingsHandle;
+use crate::settings::{SettingsHandle, SettingsState};
 use crate::state::AppState;
 
 /// Last loaded `safeCluster.*` config plus the kubeconfig cluster name of
@@ -136,41 +136,35 @@ fn store_load(state: &AppState, load: SafeClusterLoad) {
     index.load = Some(load);
 }
 
-/// Kubeconfig cluster name of `context_name`: `Ok(None)` when the context is
-/// missing or has no cluster name.
+/// Kubeconfig cluster name of `context_name`, read from the SAME merged view
+/// the app connects with (base `KUBECONFIG` + CS-36 extra sources, fresh, no
+/// cache): `Ok(None)` when the context is listed without a cluster name.
 ///
 /// # Errors
-/// [`IpcError`] when the kubeconfig cannot be read or the task dies (review
-/// 37-2 L-2: the caller then skips `record_connected`; the guard fails closed).
-pub(crate) async fn kube_cluster_name(context_name: &str) -> Result<Option<String>, IpcError> {
-    let name = context_name.to_owned();
-    tauri::async_runtime::spawn_blocking(move || {
-        try_kubeconfig_pairs().map(|pairs| {
-            pairs
-                .into_iter()
-                .find(|(n, _)| *n == name)
-                .and_then(|(_, cluster)| cluster)
-        })
-    })
-    .await
-    .map_err(|_| task_failed())?
+/// [`IpcError`] when the merged load times out or its task dies, or when the
+/// context is not in the merged view (review 37-2 L-2 / CS-36 G2: the caller
+/// then forgets the context and the guard fails closed — a missing context is
+/// never recorded name-less, which would silently disable cluster-name
+/// detection).
+pub(crate) async fn kube_cluster_name(
+    settings: &SettingsState,
+    context_name: &str,
+) -> Result<Option<String>, IpcError> {
+    let merged = crate::kubeconfig_sources::load_merged_fresh(settings).await?;
+    merged
+        .kube_cluster_for(context_name)
+        .ok_or_else(context_not_listed)
 }
 
-/// Blocking: every kubeconfig context with its cluster name.
-fn try_kubeconfig_pairs() -> Result<ContextPairs, IpcError> {
-    k8x_kube::kubeconfig::list_contexts()
-        .map(|contexts| {
-            contexts
-                .into_iter()
-                .map(|c| (c.name, Some(c.cluster).filter(|s| !s.is_empty())))
-                .collect()
-        })
-        .map_err(IpcError::from)
-}
-
-/// Blocking: every kubeconfig context with its cluster name (empty on error).
-fn kubeconfig_pairs() -> ContextPairs {
-    try_kubeconfig_pairs().unwrap_or_default()
+/// Every context of the merged view (base + extra sources) with its
+/// kubeconfig cluster name, freshly read.
+///
+/// # Errors
+/// [`IpcError::Invalid`] (static text) when the merged load timed out.
+async fn merged_pairs(settings: &SettingsState) -> Result<ContextPairs, IpcError> {
+    crate::kubeconfig_sources::load_merged_fresh(settings)
+        .await
+        .map(|merged| merged.context_clusters())
 }
 
 /// Connected contexts known to the index (covers contexts that are connected
@@ -197,6 +191,12 @@ fn merge_pairs(mut pairs: ContextPairs, extra: &[(String, Option<String>)]) -> C
 
 fn config_error(err: ConfigError) -> IpcError {
     IpcError::from(K8xError::from(err))
+}
+
+fn context_not_listed() -> IpcError {
+    IpcError::Invalid {
+        message: "the context is no longer in the kubeconfig list — reload the list and reconnect".to_owned(),
+    }
 }
 
 fn task_failed() -> IpcError {
@@ -235,9 +235,8 @@ fn audit_failed_error() -> IpcError {
 #[specta::specta]
 pub async fn safe_cluster_list(state: tauri::State<'_, AppState>) -> Result<SafeClusterList, IpcError> {
     let known = connected_pairs(&state);
-    let pairs = tauri::async_runtime::spawn_blocking(kubeconfig_pairs)
-        .await
-        .map_err(|_| task_failed())?;
+    // Display only: a failed load lists the connected contexts (as before).
+    let pairs = merged_pairs(&state.settings).await.unwrap_or_default();
     let load = refresh(&state).await;
     tracing::debug!(outcome = "ok", "safe_cluster_list");
     Ok(build_list(&load, &merge_pairs(pairs, &known)))
@@ -298,13 +297,17 @@ async fn run_change(
     change: Change,
 ) -> Result<SafeClusterList, IpcError> {
     let known = connected_pairs(state);
+    // Read the merged sources BEFORE the settings write lock (the load takes
+    // the shared reload gate, never the write lock). A failed load aborts the
+    // change: weakening/audit decisions need every context's cluster name.
+    let kube = merged_pairs(&state.settings).await?;
     let handle = state.settings.handle();
     // Owned guard moved into the blocking closure (like `config_set`): held
     // across load-modify-write AND the index refresh below.
     let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;
     let done = tauri::async_runtime::spawn_blocking(move || {
         let held = guard;
-        let result = apply_change(&handle, &known, &change);
+        let result = apply_change(&handle, &known, kube, &change);
         (held, result)
     })
     .await
@@ -337,13 +340,13 @@ async fn run_change(
 fn apply_change(
     handle: &SettingsHandle,
     known: &[(String, Option<String>)],
+    kube: ContextPairs,
     change: &Change,
 ) -> Result<Applied, IpcError> {
     let store = handle.store().ok_or_else(no_directory_error)?;
     let SafeClusterLoad::Loaded(old_cfg) = load_safe_cluster(store) else {
         return Err(config_invalid_error());
     };
-    let kube = kubeconfig_pairs();
     // Effective-change decisions (teardown, weakening, audit) use the cluster
     // names the GUARD uses: connected contexts first (review 37-2 L-1).
     let mut pairs = merge_pairs(known.to_vec(), &kube);

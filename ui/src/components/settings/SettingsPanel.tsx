@@ -84,6 +84,7 @@ import {
   type SectionId,
 } from "../../lib/settings/settingsIndex";
 import ClustersSection, { type ClustersSectionProps } from "./ClustersSection";
+import KubeconfigSources, { type KubeconfigSourcesProps } from "./KubeconfigSources";
 import SettingRow from "./SettingRow";
 import SettingsNav from "./SettingsNav";
 import WeakenConfirm from "./WeakenConfirm";
@@ -103,6 +104,10 @@ export type SettingsPanelProps = {
   showWindowsShell?: boolean;
   /** CS-37 (37-3a): Settings › Clusters wiring; absent ⇒ the section is not rendered. */
   safeClusters?: ClustersSectionProps;
+  /** CS-36 (36-3): Settings › Kubeconfig sources wiring; absent ⇒ the section is not rendered. */
+  kubeconfig?: Omit<KubeconfigSourcesProps, "readOnly" | "readOnlyId">;
+  /** CS-36 (36-3): scroll to this section once on mount (kubeconfig also focuses its path field). */
+  initialSection?: SectionId;
 };
 
 /** Focusable elements inside the dialog (the Tab trap cycles these). */
@@ -401,6 +406,8 @@ export default function SettingsPanel({
   error,
   showWindowsShell = false,
   safeClusters,
+  kubeconfig,
+  initialSection,
 }: SettingsPanelProps) {
   const { values, modified, warnings, writable } = snapshot;
   /** The ONLY local state (ui-ux §3): a typed-delete-OFF confirm is pending. */
@@ -449,7 +456,10 @@ export default function SettingsPanel({
   /** Ignore scroll-spy updates right after a nav click (smooth scroll in flight). */
   const spyLockUntil = useRef(0);
   const renderedSections = SETTINGS_SECTIONS.filter(
-    (s) => (s.id !== "terminal" || showWindowsShell) && (s.id !== "clusters" || safeClusters !== undefined),
+    (s) =>
+      (s.id !== "terminal" || showWindowsShell) &&
+      (s.id !== "clusters" || safeClusters !== undefined) &&
+      (s.id !== "kubeconfig" || kubeconfig !== undefined),
   );
   const matched = matchRows(query);
   const sectionShown = (id: SectionId): boolean =>
@@ -492,11 +502,24 @@ export default function SettingsPanel({
   // Initial focus: first enabled control; read-only ⇒ the Close button.
   // CS-37: opened for one cluster ⇒ ClustersSection focuses that row's switch.
   const focusClusterRow = safeClusters?.focusContext != null;
+  const openAtSection = initialSection !== undefined && kubeconfig !== undefined;
   useEffect(() => {
-    if (focusClusterRow) return;
+    if (focusClusterRow || openAtSection) return;
     if (writable) themeRef.current?.focus();
     else closeRef.current?.focus();
-  }, [writable, focusClusterRow]);
+  }, [writable, focusClusterRow, openAtSection]);
+
+  // CS-36: opened at a section (first-run "Add kubeconfig") ⇒ scroll there once
+  // and, for the kubeconfig section, focus its path field (closed Settings ⇒ unmounted).
+  const openedAt = useRef(false);
+  useEffect(() => {
+    if (!openAtSection || openedAt.current) return;
+    openedAt.current = true;
+    selectSection(initialSection);
+    const field = sectionEl(initialSection)?.querySelector<HTMLInputElement>('[data-testid="kubeconfig-path"]');
+    if (field !== null && field !== undefined && !field.disabled) field.focus();
+    else closeRef.current?.focus();
+  });
 
   // A broadcast that already turned typed delete off (or locked the store)
   // makes a pending confirm moot — dismiss it (ui-ux Q-U3 proposal).
@@ -1040,6 +1063,11 @@ export default function SettingsPanel({
             {safeClusters !== undefined && (
               <div data-section="clusters" hidden={hiddenSections.has("clusters")}>
                 <ClustersSection {...safeClusters} />
+              </div>
+            )}
+            {kubeconfig !== undefined && (
+              <div data-section="kubeconfig" hidden={hiddenSections.has("kubeconfig")}>
+                <KubeconfigSources {...kubeconfig} readOnly={!writable} readOnlyId={readonlyId} />
               </div>
             )}
           </div>

@@ -13,6 +13,9 @@
 //!   token detector, pure write guard, audit record).
 //! - CS-07: the typed L1 settings store ([`settings`] — `settings.json`,
 //!   closed flat key set, atomic owner-only writes, tolerant load).
+//! - CS-36: extra kubeconfig sources ([`kubeconfig_sources`] — the
+//!   `kubeconfig.extraSources` root key, lexical path rules) and the per-file
+//!   kubeconfig trust store ([`kubeconfig_trust`] — its own owner-only file).
 //!
 //! Known spike limitations (to be lifted in P1 changes):
 //! - `set_path_preserve` replaces existing leaf values and appends new keys to
@@ -22,6 +25,8 @@
 
 pub mod error;
 pub mod jsonc;
+pub mod kubeconfig_sources;
+pub mod kubeconfig_trust;
 pub mod layered;
 pub mod layout_store;
 pub mod safe_cluster;

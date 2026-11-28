@@ -316,12 +316,31 @@ fn map_client_build_error(err: &kube::Error, plugin: Option<&str>, ctx: &str) ->
                  kubeconfig, then Reconnect"
             ),
         },
-        other => {
-            let detail: String = other.to_string().chars().take(160).collect();
-            format!(
-                "failed to build client for context `{ctx}`: {detail} — check the cluster \
-                 server URL and TLS settings"
-            )
-        }
+        _ => format!(
+            "failed to build client for context `{ctx}` — check the cluster server URL and TLS \
+             settings"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MARKER: &str = "SECRET-MARKER-c36";
+
+    #[test]
+    fn non_auth_build_error_is_static() {
+        let err = kube::Error::Service(Box::new(std::io::Error::other(MARKER)));
+        let msg = map_client_build_error(&err, Some("kubelogin"), "ctx-a");
+        assert!(!msg.contains(MARKER), "leaked: {msg}");
+        assert!(msg.contains("ctx-a"));
+    }
+
+    #[test]
+    fn infer_kubeconfig_build_error_is_static() {
+        let err = kube::Error::InferKubeconfig(kube::config::KubeconfigError::LoadContext(MARKER.to_owned()));
+        let msg = map_client_build_error(&err, None, "ctx-a");
+        assert!(!msg.contains(MARKER), "leaked: {msg}");
     }
 }

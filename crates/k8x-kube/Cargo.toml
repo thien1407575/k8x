@@ -25,6 +25,8 @@ serde_json = { workspace = true }
 # CS-09b YAML text (DECISIONS #39; already in Cargo.lock via kube-client).
 serde-saphyr = { workspace = true }
 specta = { workspace = true, features = ["derive"] }
+# CS-36 36-1: kubeconfig trust digest (design §1.1 I-2; workspace dep).
+sha2 = { workspace = true }
 # NO feature here on purpose — version feature is pinned by binary crates only
 # (k8s-openapi rule; see CS-01 design). Standalone `cargo build -p k8x-kube`
 # therefore fails by design; always build via workspace (`just check`).
