@@ -14,11 +14,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(unix)]
 use k8x_core::K8xError;
 #[cfg(unix)]
 use k8x_kube::kubeconfig::sources::create_pasted_kubeconfig;
-use k8x_kube::kubeconfig::sources::{ExtraSource, LoadLimits, SourceKind, load_merged_with};
+use k8x_kube::kubeconfig::sources::{
+    ExtraSource, LoadLimits, SourceKind, load_merged_with, validate_paste_name,
+};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -155,7 +156,6 @@ fn cs36g2_context_without_cluster_name_is_listed_as_none() {
     assert_eq!(m.cluster_of("bare"), Some(None));
 }
 
-#[cfg(unix)]
 fn is_validation<T: std::fmt::Debug>(r: &Result<T, K8xError>) -> bool {
     matches!(r, Err(K8xError::IpcValidation(_)))
 }
@@ -205,4 +205,16 @@ fn cs36g2_owner_only_or_0755_base_is_accepted() {
             "mode {mode:o} is a normal per-user base"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Item 4: COM0 / LPT0
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36g2_com0_and_lpt0_are_reserved_device_names() {
+    for name in ["COM0.yaml", "lpt0.yml", "Com0.yaml", "LPT0.yaml"] {
+        assert!(is_validation(&validate_paste_name(name)), "{name}");
+    }
+    assert!(validate_paste_name("com10.yaml").is_ok());
 }
