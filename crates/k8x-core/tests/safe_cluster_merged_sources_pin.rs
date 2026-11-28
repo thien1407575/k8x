@@ -72,8 +72,8 @@ fn kube_cluster_name_uses_the_merged_view_and_fails_closed_when_missing() {
         "kube_cluster_name: merged view (base + extra sources)"
     );
     assert!(
-        body.contains(".cluster_of("),
-        "kube_cluster_name: look the context up with MergedKubeconfig::cluster_of"
+        body.contains(".kube_cluster_for("),
+        "kube_cluster_name: look the context up with MergedKubeconfig::kube_cluster_for"
     );
     assert!(
         body.contains("ok_or_else("),
