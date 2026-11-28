@@ -1989,7 +1989,7 @@ impl MergedKubeconfig {
     /// listed (callers fail closed), `Some(None)` when it is listed without a
     /// cluster name.
     #[must_use]
-    pub fn cluster_of(&self, context: &str) -> Option<Option<String>> {
+    pub fn kube_cluster_for(&self, context: &str) -> Option<Option<String>> {
         self.contexts
             .iter()
             .find(|c| c.name == context)

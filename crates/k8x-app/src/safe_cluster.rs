@@ -151,7 +151,9 @@ pub(crate) async fn kube_cluster_name(
     context_name: &str,
 ) -> Result<Option<String>, IpcError> {
     let merged = crate::kubeconfig_sources::load_merged_fresh(settings).await?;
-    merged.cluster_of(context_name).ok_or_else(context_not_listed)
+    merged
+        .kube_cluster_for(context_name)
+        .ok_or_else(context_not_listed)
 }
 
 /// Every context of the merged view (base + extra sources) with its

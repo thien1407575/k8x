@@ -3,7 +3,7 @@
 //! - Item 1 (SAFETY): the safe-cluster index reads kubeconfig cluster names
 //!   from the SAME merged view the app connects with (base + extra sources),
 //!   so a context that only exists in an extra source keeps cluster-name
-//!   auto-detection. `MergedKubeconfig::cluster_of` / `context_clusters` are
+//!   auto-detection. `MergedKubeconfig::kube_cluster_for` / `context_clusters` are
 //!   the lookups `crates/k8x-app/src/safe_cluster.rs` uses (source pin:
 //!   `crates/k8x-core/tests/safe_cluster_merged_sources_pin.rs`).
 //! - Item 2 (security-review-36-4 R1): on unix a group/world-writable
@@ -89,17 +89,17 @@ fn cs36g2_extra_source_context_resolves_its_cluster_name_like_a_base_one() {
         &LoadLimits::default(),
     );
     assert_eq!(
-        m.cluster_of("base-ctx"),
+        m.kube_cluster_for("base-ctx"),
         Some(Some("production".to_owned())),
         "base context: cluster name visible to the safe-cluster index"
     );
     assert_eq!(
-        m.cluster_of("extra-ctx"),
+        m.kube_cluster_for("extra-ctx"),
         Some(Some("production".to_owned())),
         "an extra-source context must carry its cluster name exactly like a base one"
     );
     assert_eq!(
-        m.cluster_of("absent"),
+        m.kube_cluster_for("absent"),
         None,
         "a context outside the merged view is NOT listed (caller fails closed)"
     );
@@ -139,7 +139,7 @@ fn cs36g2_shadowed_name_resolves_to_the_connectable_winner() {
         .map(|c| c.cluster.clone());
     assert_eq!(connected_cluster.as_deref(), Some("prod-cluster"));
     assert_eq!(
-        m.cluster_of("prod"),
+        m.kube_cluster_for("prod"),
         Some(connected_cluster),
         "the guard judges the cluster that connect actually uses (first wins)"
     );
@@ -153,7 +153,7 @@ fn cs36g2_context_without_cluster_name_is_listed_as_none() {
         "apiVersion: v1\nkind: Config\ncontexts:\n  - name: bare\n    context: { cluster: '', user: u }\n",
     );
     let m = load_merged_with(&[], &[file_src(&extra)], &[], &LoadLimits::default());
-    assert_eq!(m.cluster_of("bare"), Some(None));
+    assert_eq!(m.kube_cluster_for("bare"), Some(None));
 }
 
 fn is_validation<T: std::fmt::Debug>(r: &Result<T, K8xError>) -> bool {
