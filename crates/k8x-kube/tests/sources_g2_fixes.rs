@@ -14,6 +14,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(unix)]
+use k8x_core::K8xError;
+#[cfg(unix)]
+use k8x_kube::kubeconfig::sources::create_pasted_kubeconfig;
 use k8x_kube::kubeconfig::sources::{ExtraSource, LoadLimits, SourceKind, load_merged_with};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -149,4 +153,56 @@ fn cs36g2_context_without_cluster_name_is_listed_as_none() {
     );
     let m = load_merged_with(&[], &[file_src(&extra)], &[], &LoadLimits::default());
     assert_eq!(m.cluster_of("bare"), Some(None));
+}
+
+#[cfg(unix)]
+fn is_validation<T: std::fmt::Debug>(r: &Result<T, K8xError>) -> bool {
+    matches!(r, Err(K8xError::IpcValidation(_)))
+}
+
+// ---------------------------------------------------------------------------
+// Item 2: unix base-mode check (security-review-36-4 R1)
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+const PASTED: &str = "apiVersion: v1\nkind: Config\nclusters:\n  - name: cp\n    cluster:\n      server: https://paste.example.com:6443\ncontexts:\n  - name: pasted-ctx\n    context: { cluster: cp, user: up }\nusers:\n  - name: up\n    user:\n      token: TOKEN-MARKER-CS36G2\n";
+
+#[cfg(unix)]
+#[test]
+fn cs36g2_group_or_world_writable_base_is_refused_before_creating_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in [0o777, 0o775, 0o757, 0o1777] {
+        let s = Scratch::new("base-mode");
+        let lad = s.path().join("lad");
+        fs::create_dir(&lad).expect("test-only: mkdir");
+        fs::set_permissions(&lad, fs::Permissions::from_mode(mode)).expect("test-only: chmod");
+        let r = create_pasted_kubeconfig(&lad, "k.yaml", PASTED);
+        assert!(is_validation(&r), "mode {mode:o} must be refused");
+        if let Err(K8xError::IpcValidation(msg)) = &r {
+            assert!(
+                !msg.contains("lad") && !msg.contains("k.yaml"),
+                "static text only"
+            );
+        }
+        assert!(
+            !lad.join("k8x").exists(),
+            "mode {mode:o}: nothing is created under a writable-by-others base"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cs36g2_owner_only_or_0755_base_is_accepted() {
+    use std::os::unix::fs::PermissionsExt;
+    for mode in [0o700, 0o755] {
+        let s = Scratch::new("base-ok");
+        let lad = s.path().join("lad");
+        fs::create_dir(&lad).expect("test-only: mkdir");
+        fs::set_permissions(&lad, fs::Permissions::from_mode(mode)).expect("test-only: chmod");
+        assert!(
+            create_pasted_kubeconfig(&lad, "k.yaml", PASTED).is_ok(),
+            "mode {mode:o} is a normal per-user base"
+        );
+    }
 }
