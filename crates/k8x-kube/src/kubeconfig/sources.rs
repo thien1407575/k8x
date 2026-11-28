@@ -2477,7 +2477,8 @@ fn ensure_paste_folder(path: &Path, base: &Metadata, private: bool) -> Result<()
 /// Validate pasted kubeconfig text and store it, byte for byte, as ONE new
 /// owner-only file `paste_dir(local_app_data)/file_name` (design §5,
 /// DECISIONS #56). Order: size cap, name rule, `local_app_data` (absolute,
-/// a drive-letter path on Windows, outside credential folders, existing),
+/// a drive-letter path on Windows, outside credential folders, existing,
+/// not group/world-writable on unix),
 /// budgeted parse with at least one context; only then are `k8x` and
 /// `kubeconfigs` created (one level at a time, links refused) and the file
 /// created with `create_new` (never overwrites, never follows a link). A
@@ -2506,6 +2507,17 @@ pub fn create_pasted_kubeconfig(
         Ok(md) if md.is_dir() => md,
         _ => return Err(validation(PASTE_NO_BASE)),
     };
+    // Unix (security-review-36-4 R1): a base writable by group or others
+    // could have `k8x` swapped under us; refuse it before creating anything.
+    // `metadata` follows a symlinked base (a link itself is always 0777);
+    // the owner is not checked (normal `~/.local/share` setups vary).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if base.permissions().mode() & 0o022 != 0 {
+            return Err(validation(PASTE_NO_BASE));
+        }
+    }
     let kc = parse(text.as_bytes()).ok_or_else(|| validation(PASTE_INVALID))?;
     let contexts = super::context_infos(&kc);
     if contexts.is_empty() {
