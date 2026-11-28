@@ -8,7 +8,7 @@ import type { SettingKey } from "../bindings";
 import { NAV_GROUP_IDS, NAV_GROUP_LABELS } from "../nav/tree";
 import { SETTING_LABELS } from "./settings";
 
-export type SectionId = "appearance" | "safety" | "inspector" | "table" | "terminal" | "window" | "clusters";
+export type SectionId = "appearance" | "safety" | "inspector" | "table" | "terminal" | "window" | "clusters" | "kubeconfig";
 
 export type IndexRow = {
   /** Single-key rows: the setting key. Tab colors: `workbench.groupColors`. Clusters: `clusters`. */
@@ -34,6 +34,7 @@ export const SETTINGS_SECTIONS: readonly { id: SectionId; label: string }[] = [
   { id: "terminal", label: "Terminal" },
   { id: "window", label: "Window" },
   { id: "clusters", label: "Clusters" },
+  { id: "kubeconfig", label: "Kubeconfig sources" },
 ];
 
 function single(section: SectionId, key: SettingKey, hint?: string): IndexRow {
@@ -66,6 +67,7 @@ export const SETTINGS_INDEX: readonly IndexRow[] = [
   single("terminal", "terminal.windowsShell", WINDOWS_SHELL_HINT),
   single("window", "window.onClusterSwitch"),
   { id: "clusters", section: "clusters", label: "Clusters", hint: "safe auto-flag", keys: [] },
+  { id: "kubeconfig", section: "kubeconfig", label: "Kubeconfig sources", hint: "add kubeconfig file folder trust", keys: [] },
 ];
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;

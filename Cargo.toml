@@ -38,6 +38,10 @@ serde-saphyr = "2.1.1"
 # transitively (rand 0.10 / uuid) — direct use only, no new crate, no lockfile
 # churn (0.4.3 = the locked version). No features: `fill` needs none.
 getrandom = "0.4.3"
+# CS-36 36-1: SHA-256 of the exact kubeconfig bytes k8x parsed (trust store key,
+# design §2.1 / §1.1 I-2). Already in Cargo.lock transitively (0.10.9 = the
+# locked version) — direct use by k8x-kube only, no new crate.
+sha2 = "0.10.9"
 # K8s API types. NO feature here on purpose: the version feature is enabled by
 # BINARY crates only (k8s-openapi rule; libs must not pin it). v1_36 chosen:
 # kube 5 tests vs K8s >=1.33; 1.36 covers supported clusters within skew policy.

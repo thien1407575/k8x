@@ -315,13 +315,14 @@ fn cluster_disconnect_rechecks_binding_under_pending_connects() {
 #[test]
 fn cluster_connect_plans_reuse_before_connecting_and_again_at_commit() {
     let (_, body) = command("commands.rs", "cluster_connect");
-    let connect = idx(&body, "connect_with(", "cluster_connect");
+    // CS-36 36-2: the connect call is connect_with_kubeconfig (kubeconfig from `connectable`).
+    let connect = idx(&body, "connect_with_kubeconfig(", "cluster_connect");
     let first_plan = idx(&body, "plan_connect(", "cluster_connect");
     let finish = idx(&body, "pending.finish(", "cluster_connect");
     let last_plan = ridx(&body, "plan_connect(", "cluster_connect");
     assert!(
         first_plan < connect,
-        "OQ-7: check for a live connection held by another window BEFORE connect_with"
+        "OQ-7: check for a live connection held by another window BEFORE connect_with_kubeconfig"
     );
     assert!(
         last_plan > finish,

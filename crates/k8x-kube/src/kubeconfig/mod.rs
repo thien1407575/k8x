@@ -12,6 +12,7 @@
 //! an empty list rather than an error.
 
 pub mod overlay;
+pub mod sources;
 
 use std::path::{Path, PathBuf};
 
@@ -37,6 +38,22 @@ pub struct ContextInfo {
     pub namespace: Option<String>,
     /// Referenced user (AuthInfo) name — a reference, not a credential.
     pub user: Option<String>,
+    /// Display path of the file that defined this context (UI only; never
+    /// sent to agents — see [`ContextInfo::for_agent`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub source: Option<String>,
+}
+
+impl ContextInfo {
+    /// The agent-facing copy: no file path.
+    #[must_use]
+    pub fn for_agent(&self) -> ContextInfo {
+        ContextInfo {
+            source: None,
+            ..self.clone()
+        }
+    }
 }
 
 /// List contexts from `KUBECONFIG` (merged) or the default location
@@ -93,15 +110,17 @@ pub fn context_infos(kc: &Kubeconfig) -> Vec<ContextInfo> {
                 server,
                 namespace,
                 user,
+                source: None,
             }
         })
         .collect()
 }
 
-fn map_error(path: &str, err: &KubeconfigError) -> K8xError {
+fn map_error(path: &str, _err: &KubeconfigError) -> K8xError {
+    // Static text: the parser error may quote file content.
     K8xError::config(
         path,
-        format!("cannot load kubeconfig: {err} — fix the file or unset KUBECONFIG, then retry"),
+        "cannot load kubeconfig — fix the file or unset KUBECONFIG, then retry",
     )
 }
 
@@ -158,6 +177,16 @@ users:
         assert_eq!(infos.len(), 1);
         assert_eq!(infos[0].name, "empty-entry");
         assert_eq!(infos[0].server, None);
+    }
+
+    #[test]
+    fn load_error_never_echoes_file_content() {
+        let err = Kubeconfig::from_yaml("users: [ {name: SECRET-MARKER-XYZ").err();
+        let Some(err) = err else {
+            return;
+        };
+        let mapped = map_error("p", &err).to_string();
+        assert!(!mapped.contains("SECRET-MARKER-XYZ"));
     }
 
     #[test]

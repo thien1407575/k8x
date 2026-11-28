@@ -95,6 +95,16 @@ import PodsUsageTable from "./components/PodsUsageTable";
 import PodsStatusChips from "./components/PodsStatusChips";
 import ResourceTable, { type ExtraColumnsWithBars } from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
+import type { SectionId } from "./lib/settings/settingsIndex";
+import {
+  contextAvailability,
+  extraFilePaths,
+  isFirstRun,
+  sourceLabels,
+  withUnavailable,
+  type ContextAvailability,
+  type SourceContext,
+} from "./lib/kubeconfig/sources";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import MainSplit from "./components/shell/MainSplit";
 import Sidebar from "./components/shell/Sidebar";
@@ -123,6 +133,13 @@ import {
   discoverResources,
   isMockMode,
   listContexts,
+  addKubeconfigSource,
+  getKubeconfigSources,
+  kubeconfigSourceProgramDetail,
+  removeKubeconfigSource,
+  trustKubeconfigSource,
+  untrustKubeconfigSource,
+  type KubeconfigSourcesView,
   listResourceTable,
   podContainers,
   podUsageList,
@@ -1048,8 +1065,20 @@ function BannerVersion({ version }: { version: VersionState }) {
   );
 }
 
+const toSourceContext = (c: ContextInfo): SourceContext => ({ name: c.name, current: c.current, source: c.source ?? null });
+
 export default function App() {
   const [contexts, setContexts] = useState<ContextInfo[] | null>(null);
+  /** CS-36 36-3: kubeconfig sources view (`null` = loading / failed), loaded with the contexts. */
+  const [sourcesView, setSourcesView] = useState<KubeconfigSourcesView | null>(null);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesFailed, setSourcesFailed] = useState(false);
+  const sourcesPending = useRef(false);
+  /** Contexts of the previous load whose source is no longer readable (picker: disabled). */
+  const [carriedContexts, setCarriedContexts] = useState<ContextInfo[]>([]);
+  const previousContexts = useRef<ContextInfo[]>([]);
+  /** Settings is opened at this section (first-run "Add kubeconfig"); `undefined` = top. */
+  const [settingsSection, setSettingsSection] = useState<SectionId | undefined>(undefined);
   const [info, setInfo] = useState<AppInfo | null>(null);
   /** Last context the user picked — drives the `<select>` value (S4/S9). */
   const [selected, setSelected] = useState("");
@@ -1993,7 +2022,7 @@ export default function App() {
     });
   }, []);
 
-  const reloadContexts = useCallback(() => {
+  const refreshContexts = useCallback(() => {
     listContexts()
       .then((list) => {
         setContexts(list);
@@ -2004,6 +2033,84 @@ export default function App() {
         setViewError({ surface: "contexts", err });
       });
   }, []);
+
+  /** CS-36: read the sources again; never starts a second load while one is pending. */
+  const loadSources = useCallback(() => {
+    if (sourcesPending.current) return;
+    sourcesPending.current = true;
+    setSourcesLoading(true);
+    Promise.resolve()
+      .then(() => getKubeconfigSources())
+      .then((view) => {
+        setSourcesView(view);
+        setSourcesFailed(false);
+      })
+      .catch(() => setSourcesFailed(true))
+      .finally(() => {
+        sourcesPending.current = false;
+        setSourcesLoading(false);
+      });
+  }, []);
+
+  const reloadContexts = useCallback(() => {
+    refreshContexts();
+    loadSources();
+  }, [refreshContexts, loadSources]);
+
+  // CS-36: the window regains focus ⇒ read the files again (a pending load is never doubled).
+  useEffect(() => {
+    const onFocus = (): void => {
+      if (!sourcesPending.current) reloadContexts();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [reloadContexts]);
+
+  // CS-36: after each command the view is the command's result; the contexts follow.
+  const storeSourcesView = useCallback(
+    (view: KubeconfigSourcesView): void => {
+      setSourcesView(view);
+      setSourcesFailed(false);
+      refreshContexts();
+    },
+    [refreshContexts],
+  );
+
+  // CS-36: contexts of a source that stopped being readable stay in the picker, disabled.
+  useEffect(() => {
+    if (contexts === null || sourcesView === null) return;
+    const merged = withUnavailable(
+      previousContexts.current.map(toSourceContext),
+      contexts.map(toSourceContext),
+      sourcesView.reports,
+    );
+    const byName = new Map([...previousContexts.current, ...contexts].map((c) => [c.name, c]));
+    const carried = merged
+      .filter((m) => m.unavailable)
+      .flatMap((m) => {
+        const c = byName.get(m.name);
+        return c === undefined ? [] : [{ ...c, current: false }];
+      });
+    previousContexts.current = [...contexts, ...carried];
+    setCarriedContexts(carried);
+  }, [contexts, sourcesView]);
+
+  /** CS-36: picker labels and trust/availability; absent until the sources are known. */
+  const pickerSources = useMemo(() => {
+    if (sourcesView === null) return undefined;
+    const availability = new Map<string, ContextAvailability>(
+      sourcesView.contextMeta.map((m) => [
+        m.name,
+        contextAvailability({ name: m.name, needsTrust: m.needsTrust, unavailable: m.unavailable }),
+      ]),
+    );
+    for (const c of carriedContexts) availability.set(c.name, "unavailable");
+    return {
+      labels: sourceLabels(sourcesView.reports.flatMap((r) => [r.path, ...r.files.map((f) => f.path)])),
+      extraFiles: extraFilePaths(sourcesView.reports),
+      availability,
+    };
+  }, [sourcesView, carriedContexts]);
 
   useEffect(() => {
     reloadContexts();
@@ -2512,11 +2619,18 @@ export default function App() {
   const openSettings = useCallback(() => {
     rememberFocusOwner();
     setSettingsError(null);
+    setSettingsSection(undefined);
     setOverlay({ kind: "settings" });
     // Ordered refetch (L1): a stale result never overwrites a newer write
     // or broadcast that lands while the file is being read.
     fetchSettings();
   }, [rememberFocusOwner, fetchSettings]);
+
+  /** CS-36 first run: open Settings at Kubeconfig sources (focus lands on the path field). */
+  const openKubeconfigSettings = useCallback(() => {
+    openSettings();
+    setSettingsSection("kubeconfig");
+  }, [openSettings]);
 
   /** Panel write: snapshot = result, error cleared; reject ⇒ message text. */
   const onSettingsChange = useCallback((patch: SettingsPatch) => {
@@ -6140,6 +6254,11 @@ export default function App() {
         contextCount={contexts === null ? null : contexts.length}
         onChooseContext={focusPicker}
         onReload={reloadContexts}
+        onAddKubeconfig={
+          contexts !== null && sourcesView !== null && isFirstRun(contexts.map(toSourceContext), sourcesView.reports)
+            ? openKubeconfigSettings
+            : undefined
+        }
       />
     );
   };
@@ -6519,9 +6638,10 @@ export default function App() {
           )}
           {(contexts !== null || viewError?.surface === "contexts") && (
             <ContextPicker
-              contexts={contexts ?? []}
+              contexts={[...(contexts ?? []), ...carriedContexts]}
               value={selected}
               onChange={chooseContext}
+              sources={pickerSources}
               safeContexts={
                 new Set(
                   (safeList?.entries ?? []).filter((entry) => entry.state.safe).map((entry) => entry.contextName),
@@ -7218,6 +7338,34 @@ export default function App() {
           onClose={closeOverlay}
           error={settingsError}
           showWindowsShell={IS_WINDOWS}
+          initialSection={settingsSection}
+          kubeconfig={{
+            view: sourcesView,
+            loading: sourcesLoading,
+            loadFailed: sourcesFailed,
+            onReload: reloadContexts,
+            onAdd: async (kind, path) => {
+              const view = await addKubeconfigSource(kind, path);
+              storeSourcesView(view);
+              return view;
+            },
+            onRemove: async (kind, path) => {
+              const view = await removeKubeconfigSource(kind, path);
+              storeSourcesView(view);
+              return view;
+            },
+            onTrust: async (path, digest) => {
+              const view = await trustKubeconfigSource(path, digest);
+              storeSourcesView(view);
+              return view;
+            },
+            onUntrust: async (trustKey) => {
+              const result = await untrustKubeconfigSource(trustKey);
+              storeSourcesView(result.view);
+              return result;
+            },
+            onProgramDetail: kubeconfigSourceProgramDetail,
+          }}
           safeClusters={{
             list: safeList,
             focusContext: settingsFocusCluster,
