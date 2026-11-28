@@ -24,6 +24,23 @@ use k8x_kube::kubeconfig::sources::{
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// `create_dir_all`, then (unix) 0700 on the new path and every ancestor inside
+/// the scratch dir, so the tests do not depend on the runner's umask
+/// (security-review-g2 G5 / security-review-36-4 R5).
+fn mkdirs(p: &Path) {
+    fs::create_dir_all(p).expect("test-only: mkdir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for a in p.ancestors() {
+            if !a.to_string_lossy().contains("k8x-cs36p-") {
+                break;
+            }
+            fs::set_permissions(a, fs::Permissions::from_mode(0o700)).expect("test-only: chmod");
+        }
+    }
+}
+
 /// Stands in for `%LOCALAPPDATA%` / `~/.local/share`: the caller passes it in.
 struct Scratch(PathBuf);
 
@@ -32,7 +49,7 @@ impl Scratch {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let p = std::env::temp_dir().join(format!("k8x-cs36p-{tag}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).expect("test-only: mkdir");
+        mkdirs(&p);
         Scratch(p)
     }
     fn path(&self) -> &Path {
@@ -93,7 +110,7 @@ fn cs36p_valid_paste_creates_the_file_byte_for_byte_and_lists_contexts() {
 fn cs36p_never_overwrites_an_existing_file() {
     let s = Scratch::new("exists");
     let dir = paste_dir(s.path());
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    mkdirs(&dir);
     let target = dir.join("mine.yaml");
     fs::write(&target, "precious: original\n").expect("test-only: write");
     assert!(create_pasted_kubeconfig(s.path(), "mine.yaml", PASTED).is_err());
@@ -257,7 +274,7 @@ fn cs36p_a_symlink_at_the_target_or_in_the_folder_chain_is_refused_not_followed(
     let s = Scratch::new("symlink");
     // dangling symlink at the target name
     let dir = paste_dir(s.path());
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    mkdirs(&dir);
     let victim = s.path().join("victim-not-created.yaml");
     std::os::unix::fs::symlink(&victim, dir.join("link.yaml")).expect("test-only: symlink");
     assert!(create_pasted_kubeconfig(s.path(), "link.yaml", PASTED).is_err());
@@ -269,9 +286,9 @@ fn cs36p_a_symlink_at_the_target_or_in_the_folder_chain_is_refused_not_followed(
     // `k8x` is a symlink to somewhere else
     let t = Scratch::new("symlink-chain");
     let elsewhere = t.path().join("elsewhere");
-    fs::create_dir_all(&elsewhere).expect("test-only: mkdir");
+    mkdirs(&elsewhere);
     let lad = t.path().join("lad");
-    fs::create_dir_all(&lad).expect("test-only: mkdir");
+    mkdirs(&lad);
     std::os::unix::fs::symlink(&elsewhere, lad.join("k8x")).expect("test-only: symlink");
     assert!(create_pasted_kubeconfig(&lad, "k.yaml", PASTED).is_err());
     assert!(
@@ -282,9 +299,9 @@ fn cs36p_a_symlink_at_the_target_or_in_the_folder_chain_is_refused_not_followed(
     // `kubeconfigs` is a symlink to somewhere else
     let u = Scratch::new("symlink-leaf");
     let target_dir = u.path().join("target-dir");
-    fs::create_dir_all(&target_dir).expect("test-only: mkdir");
+    mkdirs(&target_dir);
     let lad = u.path().join("lad");
-    fs::create_dir_all(lad.join("k8x")).expect("test-only: mkdir");
+    mkdirs(&lad.join("k8x"));
     std::os::unix::fs::symlink(&target_dir, lad.join("k8x").join("kubeconfigs")).expect("test-only: symlink");
     assert!(create_pasted_kubeconfig(&lad, "k.yaml", PASTED).is_err());
     assert!(fs::read_dir(&target_dir).expect("read").next().is_none());
