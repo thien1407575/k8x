@@ -116,7 +116,7 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
           )}
           {props.eyebrow === undefined && <span className="sr-only">{props.kindLabel}</span>}
           {props.eyebrow === undefined && !present(props.badge) ? (
-            <h2 className="mono min-w-0 flex-1 truncate text-sm font-semibold" title={props.name}>
+            <h2 className="mono min-w-0 flex-1 break-all text-sm font-semibold" title={props.name}>
               {props.name}
             </h2>
           ) : (
@@ -125,7 +125,7 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
                 <p className="truncate text-2xs uppercase tracking-wide text-muted">{props.eyebrow}</p>
               )}
               <div className="flex min-w-0 items-center gap-2">
-                <h2 className="mono min-w-0 truncate text-sm font-semibold" title={props.name}>
+                <h2 className="mono min-w-0 break-all text-sm font-semibold" title={props.name}>
                   {props.name}
                 </h2>
                 {present(props.badge) && <span className="shrink-0">{props.badge}</span>}
