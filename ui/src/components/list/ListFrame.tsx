@@ -140,7 +140,10 @@ export default function ListFrame({
 
   const hasControls = controls !== undefined && controls !== null && controls !== false;
   return (
-    <section className={bare ? "flex min-h-0 flex-1 flex-col gap-2" : "flex min-h-0 flex-1 flex-col gap-2 p-3"} data-testid="list-frame">
+    <section
+      className={bare ? "@container flex min-h-0 min-w-0 flex-1 flex-col gap-2" : "@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 p-3"}
+      data-testid="list-frame"
+    >
       <header className="flex flex-wrap items-center gap-2">
         <h2 data-testid={`${p}-title`} className="text-lg font-semibold text-fg">
           {title}
@@ -152,7 +155,7 @@ export default function ListFrame({
         )}
         {meta}
         {(filter !== undefined || hasControls) && (
-          <div className="ml-auto flex min-w-0 flex-wrap items-start gap-2">
+          <div className="flex w-full min-w-0 flex-wrap items-start gap-2 @3xl:ml-auto @3xl:w-auto">
             {filter !== undefined && filter !== null && <div className="min-w-56 max-w-xl flex-1">{filter}</div>}
             {hasControls && <div className="flex items-center gap-1">{controls}</div>}
           </div>
