@@ -25,6 +25,12 @@ Self-approved per DECISIONS #52. Zone C only; no `security-reviewer` run is need
 - B7 Fake or demo data only in code, tests, docs and evidence. No name from a real cluster.
 - B8 q4-7 changes the YAML section label only. The manifest loader, masking and every redaction path are untouched.
 
+## Rulings after G1
+- R-q4-1 (2026-11-30, q4-5 escalation): `ResourceTable.test.tsx` "all namespaces: Namespace column first" pinned
+  the order that F7 replaces. No ratified decision pins that order. The spec owner changed that one assertion to
+  `headers().slice(0, 2)` equals `["Name", "Namespace"]` (same strictness, new order). This is an edit of an
+  existing test: the maintainer confirms it with the `integrity-ack` label at merge.
+
 ## Notes for G2
 - `w-max` tables: check live that a narrow table (Namespaces) does not look ragged at its right edge; a filler
   treatment is a follow-up, not a reason to return to `w-full`.
