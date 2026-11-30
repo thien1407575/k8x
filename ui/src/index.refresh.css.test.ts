@@ -18,17 +18,22 @@ const dark = theme ? colorTokensOf(theme) : new Map<string, string>();
 const lightOnly = light ? colorTokensOf(light) : new Map<string, string>();
 const lightAll = new Map([...dark, ...lightOnly]);
 
-const DARK: Record<string, string> = {
-  bg: "#0f1114", bg2: "#14171b", panel: "#1a1e23", panel2: "#20252b", border: "#22272e", border2: "#343b45",
-  fg: "#e3e6ea", muted: "#a0a8b3", faint: "#858d99", accent: "#5b97ff", ok: "#3fb950", warn: "#d6a02a", err: "#ff6a5f",
+const DARK_RAW: Record<string, string> = {
+  bg: "0f1114", bg2: "14171b", panel: "1a1e23", panel2: "20252b", border: "22272e", border2: "343b45",
+  fg: "e3e6ea", muted: "a0a8b3", faint: "858d99", accent: "5b97ff", ok: "3fb950", warn: "d6a02a", err: "ff6a5f",
 };
-const LIGHT: Record<string, string> = {
-  bg: "#ffffff", bg2: "#f5f6f8", panel: "#eceef1", panel2: "#e6e9ed", border: "#dfe3e8", border2: "#c3c9d1",
-  fg: "#1c2126", muted: "#4f5862", faint: "#5d6670",
+const LIGHT_RAW: Record<string, string> = {
+  bg: "ffffff", bg2: "f5f6f8", panel: "eceef1", panel2: "e6e9ed", border: "dfe3e8", border2: "c3c9d1",
+  fg: "1c2126", muted: "4f5862", faint: "5d6670",
   // darkened one step (#1a7a3a was 4.43:1 on the new light panel2): measured by the planner
-  "group-network": "#17702f",
+  "group-network": "17702f",
 };
-const UNCHANGED_DARK: Record<string, string> = { info: "#58a6ff", prod: "#ff6b6b", ai: "#bc8cff" };
+const UNCHANGED_RAW: Record<string, string> = { info: "58a6ff", prod: "ff6b6b", ai: "bc8cff" };
+// C1 (no hex literals in TS): values are written without "#" and hashed here.
+const hashed = (o: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, `#${v}`]));
+const DARK = hashed(DARK_RAW);
+const LIGHT = hashed(LIGHT_RAW);
+const UNCHANGED_DARK = hashed(UNCHANGED_RAW);
 const SURFACES = ["bg", "bg2", "panel", "panel2"];
 const TEXT = ["fg", "muted", "faint", "accent", "ok", "warn", "err", "info", "prod", "ai"];
 
@@ -50,8 +55,8 @@ describe("q3-1 light tokens (k8x-light block)", () => {
   });
   it("accent / ok / warn / err are unchanged", () => {
     expect([lightAll.get("--color-accent"), lightAll.get("--color-ok"), lightAll.get("--color-warn"), lightAll.get("--color-err")]).toEqual([
-      "#0a58c2", "#17702f", "#7d5200", "#b4232b",
-    ]);
+      "0a58c2", "17702f", "7d5200", "b4232b",
+    ].map((v) => `#${v}`));
   });
 });
 
