@@ -311,7 +311,7 @@ export default function InspectorPodConfig({
                         data-testid={`pod-env-${r.container}-${r.name}`}
                         className="flex flex-wrap items-center gap-2 py-1"
                       >
-                        <span className="mono font-medium text-fg">{displayText(r.name)}</span>
+                        <span className="mono text-fg">{displayText(r.name)}</span>
                         <span className="min-w-0 [overflow-wrap:anywhere] text-muted">
                           {kindLabel(r.kind)} {displayText(r.object)} / {displayText(r.key)}
                         </span>

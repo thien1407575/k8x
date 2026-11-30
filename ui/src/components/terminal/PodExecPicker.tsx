@@ -112,7 +112,7 @@ export default function PodExecPicker({
       onKeyDown={onKeyDown}
       className="w-80 rounded border border-border bg-panel p-3 text-xs shadow-lg"
     >
-      <h2 className="mono truncate text-sm font-semibold text-fg" title={pod}>
+      <h2 className="mono truncate text-sm text-fg" title={pod}>
         Shell in {pod}
       </h2>
       <p className="mono truncate text-muted" title={namespace}>

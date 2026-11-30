@@ -728,7 +728,7 @@ function InspectorViewInner({
                 className="border-t border-border pt-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="mono text-sm font-semibold">
+                  <h4 className="mono text-sm text-fg">
                     {displayText(c.name)}
                     {c.kind === "init" ? " (init)" : c.kind === "ephemeral" ? " (ephemeral)" : ""}
                   </h4>

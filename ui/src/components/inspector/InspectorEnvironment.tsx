@@ -301,7 +301,7 @@ function VarRow({
   return (
     <div data-testid={`pod-envvar-${container}-${row.name}`} className="py-1">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="mono font-medium text-fg">{displayText(row.name)}</span>
+        <span className="mono text-fg">{displayText(row.name)}</span>
         {value}
       </div>
       <SourceLine row={row} namespace={namespace} onShowResource={onShowResource} />

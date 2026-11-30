@@ -765,7 +765,7 @@ function ObjectInspectorInner({
           <p data-testid="object-inspector-kind" className="truncate text-xs text-muted">
             {kindLabel}
           </p>
-          <h2 data-testid="object-inspector-name" className="mono truncate text-sm font-semibold" title={name}>
+          <h2 data-testid="object-inspector-name" className="mono truncate text-sm text-fg" title={name}>
             {name}
           </h2>
         </div>
