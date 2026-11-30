@@ -6,6 +6,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { listResourceTable } from "../../../lib/api";
 import { displayText } from "../../../lib/inspect/inspect";
+import { EMPTY_GLYPH } from "../../../lib/table/emptyGlyph";
 
 export type NodePodsProps = {
   clusterId: string;
@@ -55,7 +56,7 @@ export default function NodePods({ clusterId, node, onShowResource }: NodePodsPr
           rows: page.rows.map((r) => ({
             name: r.name,
             namespace: r.namespace ?? "",
-            status: statusAt >= 0 ? (r.cells[statusAt] ?? "—") : "—",
+            status: statusAt >= 0 ? (r.cells[statusAt] ?? EMPTY_GLYPH) : EMPTY_GLYPH,
           })),
         });
       },

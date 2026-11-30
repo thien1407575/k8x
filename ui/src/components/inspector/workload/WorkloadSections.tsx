@@ -5,6 +5,7 @@
  */
 import type { ReactElement, ReactNode } from "react";
 import IconButton from "../../icons/IconButton";
+import { EMPTY_GLYPH } from "../../../lib/table/emptyGlyph";
 import { displayText } from "../../../lib/inspect/inspect";
 import { claimGroupsOf, ownsChild } from "../../../lib/inspect/workload/related";
 import type { WorkloadKind } from "../../../lib/inspect/workload/health";
@@ -61,7 +62,7 @@ function ResourceLink({ gvr, namespace, name, onShowResource }: { gvr: string; n
 }
 
 function statusChip(status: string | null): ReactElement {
-  return <HealthChip tone={toneOfStatus(status)} label={status === null ? "—" : displayText(status)} />;
+  return <HealthChip tone={toneOfStatus(status)} label={status === null ? EMPTY_GLYPH : displayText(status)} />;
 }
 
 /** idle → nothing; loading / error → local note; ready → `render`. */
@@ -126,8 +127,8 @@ export default function WorkloadSections({ kind, name, namespace, doc, lists, on
                         <ResourceLink gvr="v1/pods" namespace={namespace} name={r.name} onShowResource={onShowResource} />
                       </span>
                       {statusChip(cellOf(s.columns, r, "Status"))}
-                      <span className="text-muted">{`Restarts ${displayText(cellOf(s.columns, r, "Restarts") ?? "—")}`}</span>
-                      <span className="mono text-muted">{displayText(cellOf(s.columns, r, "Node") ?? "—")}</span>
+                      <span className="text-muted">{`Restarts ${displayText(cellOf(s.columns, r, "Restarts") ?? EMPTY_GLYPH)}`}</span>
+                      <span className="mono text-muted">{displayText(cellOf(s.columns, r, "Node") ?? EMPTY_GLYPH)}</span>
                       {onOpenLogs !== undefined && (
                         <IconButton icon="logs" label={`Logs for ${displayText(r.name)}`} onClick={() => onOpenLogs({ namespace, name: r.name })} />
                       )}
@@ -160,7 +161,7 @@ export default function WorkloadSections({ kind, name, namespace, doc, lists, on
                       <span className="min-w-0 flex-1">
                         <ResourceLink gvr="apps/v1/replicasets" namespace={namespace} name={r.name} onShowResource={onShowResource} />
                       </span>
-                      <span className="text-muted">{`Ready ${displayText(cellOf(s.columns, r, "Ready") ?? "—")}`}</span>
+                      <span className="text-muted">{`Ready ${displayText(cellOf(s.columns, r, "Ready") ?? EMPTY_GLYPH)}`}</span>
                       {r === current && <HealthChip tone="info" label="current" />}
                     </li>
                   ))}

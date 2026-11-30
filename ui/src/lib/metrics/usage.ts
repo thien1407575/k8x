@@ -36,6 +36,7 @@
  * manual refresh no faster than `MANUAL_REFRESH_MIN_MS`, and nothing after
  * `dispose()` (unmount / disconnect / window close).
  */
+import { EMPTY_GLYPH } from "../table/emptyGlyph";
 import type {
   MetricsListState,
   MetricsSample_Serialize as MetricsSample,
@@ -47,7 +48,7 @@ import type {
 /** Source label of every usage number (UXR-30 #1). */
 export const USAGE_SOURCE_LABEL = "metrics-server";
 /** Placeholder for a missing number — never `0` (UXR-30 #5). */
-export const NO_VALUE = "—";
+export const NO_VALUE = EMPTY_GLYPH;
 /** metrics-server default resolution is 15 s — polling faster is useless load. */
 export const USAGE_REFRESH_FLOOR_MS = 15_000;
 /** Minimum gap between two manual refreshes (key repeat guard). */
