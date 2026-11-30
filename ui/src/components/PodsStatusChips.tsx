@@ -13,9 +13,9 @@ export type PodsStatusChipsProps = {
 };
 
 const BASE =
-  "inline-flex min-h-6 items-center gap-1 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500";
-const ON = "border-2 border-sky-500 bg-sky-500/20 font-semibold text-slate-900 dark:text-slate-100";
-const OFF = "border-slate-300 bg-transparent text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800";
+  "inline-flex min-h-6 items-center gap-1 rounded-full border px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+const ON = "border-2 border-accent bg-accent/20 font-semibold text-fg";
+const OFF = "border-border2 bg-transparent text-muted hover:bg-panel hover:text-fg";
 
 export default function PodsStatusChips({ active, counts, onToggle }: PodsStatusChipsProps) {
   return (

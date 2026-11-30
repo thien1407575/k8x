@@ -5288,7 +5288,7 @@ export default function App() {
     case "live": {
       const n = liveView.lastUpdate == null ? 0 : Math.max(0, Math.floor((now - liveView.lastUpdate) / 1000));
       statusText = `Live · updated ${n}s ago`;
-      statusToneClass = "text-ok";
+      statusToneClass = "text-muted";
       break;
     }
     case "reconnecting":
@@ -5339,9 +5339,11 @@ export default function App() {
           state={{ kind: "ready" }}
           meta={
             <>
-              <span data-testid="pods-scope" className="text-xs text-muted">
-                {scopeLabel}
-              </span>
+              {appliedAst.scope?.kind === "namespaces" && (
+                <span data-testid="pods-scope" className="text-xs text-muted">
+                  {scopeLabel}
+                </span>
+              )}
               {statusText !== null && (
                 <span
                   data-testid="live-status"
@@ -5358,6 +5360,11 @@ export default function App() {
                 </span>
               )}
             </>
+          }
+          toolbar={
+            liveActivity !== null ? (
+              <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
+            ) : undefined
           }
           filter={
             <>
@@ -5384,9 +5391,6 @@ export default function App() {
                     : null,
                 })}
               />
-              {liveActivity !== null && (
-                <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
-              )}
             </>
           }
           controls={
