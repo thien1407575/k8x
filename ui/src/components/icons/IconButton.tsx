@@ -27,8 +27,9 @@ export interface IconButtonProps
 
 export const ICON_BUTTON_BASE =
   "inline-flex shrink-0 items-center justify-center gap-1 rounded border border-border bg-panel text-muted outline-none hover:border-border2 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
-/** cs-ui-q3 q3-3 STUB: replaced by the real ghost token set (no border, no panel fill) by the implementer. */
-export const ICON_BUTTON_GHOST = ICON_BUTTON_BASE;
+/** cs-ui-q3 q3-3: ghost token set, no border and no panel fill at rest; the panel shows on hover. */
+export const ICON_BUTTON_GHOST =
+  "inline-flex shrink-0 items-center justify-center gap-1 rounded text-muted outline-none hover:bg-panel hover:text-fg focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
 export const ICON_BUTTON_ICON_ONLY = "h-6 w-6 min-h-hit min-w-hit text-sm";
 export const ICON_BUTTON_WITH_TEXT = "h-6 min-h-hit px-2 text-xs";
 /** Must equal `SAFE_DISABLED_CLASS` (mutation/ResourceActions.tsx); a test pins the parity. */
@@ -39,9 +40,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   ref,
 ): ReactElement {
   const { icon, label, shortcut, text, safe, variant, className, title, onClick, ...rest } = props;
-  void variant; // q3-3 stub: not applied yet
   const classes = [
-    ICON_BUTTON_BASE,
+    variant === "ghost" ? ICON_BUTTON_GHOST : ICON_BUTTON_BASE,
     text !== undefined ? ICON_BUTTON_WITH_TEXT : ICON_BUTTON_ICON_ONLY,
     safe !== undefined ? ICON_BUTTON_SAFE : "",
     className ?? "",

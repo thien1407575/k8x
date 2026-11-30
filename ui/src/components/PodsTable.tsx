@@ -1097,7 +1097,13 @@ export default function PodsTable({
                     <td className="px-2 py-1">
                       <div className="flex justify-end gap-1">
                         {showLogs && (
-                          <IconButton icon="logs" label={`Logs for ${pod.name}`} onClick={() => onOpenLogs?.(pod)} />
+                          <IconButton
+                            icon="logs"
+                            variant="ghost"
+                            label={`Logs for ${pod.name}`}
+                            className="opacity-60 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 focus-visible:opacity-100"
+                            onClick={() => onOpenLogs?.(pod)}
+                          />
                         )}
                         {rowMenu !== undefined && (
                           <RowMenuButton
