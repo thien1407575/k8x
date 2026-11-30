@@ -10,13 +10,14 @@ Common to every slice: tick Steps/DoD in this file.
 - **q3-1**: `ui/src/index.css`
 - **q3-2**: `ui/src/components/PodsTable.tsx`, `ui/src/components/ResourceTable.tsx`
 - **q3-3** (after q3-2, both edit `PodsTable.tsx`): `ui/src/components/icons/IconButton.tsx`, `ui/src/components/list/RowMenu.tsx`, `ui/src/components/PodsTable.tsx`
-- **q3-4**: `ui/src/components/list/ListFrame.tsx`, `ui/src/components/PodsStatusChips.tsx`, `ui/src/App.tsx` (only `scopeLabel`, the live status tone, and the `filter`/chips slot of the Pods `ListFrame`)
+- **q3-4**: `ui/src/components/list/ListFrame.tsx`, `ui/src/components/PodsStatusChips.tsx`, `ui/src/App.tsx` (only `scopeLabel`, the live status tone, and moving the chips from the `filter` slot to the `toolbar` slot of the Pods `ListFrame`)
 - **q3-5**: `ui/src/components/ContextPicker.tsx`, `ui/src/components/shell/Sidebar.tsx`
 - **q3-6**: `ui/src/components/inspector/InspectorView.tsx`, `ui/src/components/inspector/frame/InspectorFrame.tsx`
-- **q3-7** (after q3-4; optional): `ui/src/lib/metrics/usage.ts` (only `NO_VALUE`), `ui/src/App.tsx`, and the em-dash literal sites in `ui/src/components/inspector/InspectorUsage.tsx`, `InspectorView.tsx`, `object/NodePods.tsx`, `object/ObjectBody.tsx`, `object/ServiceEndpointsSection.tsx`, `ObjectInspector.tsx`, `workload/ConditionsTable.tsx`, `workload/WorkloadOverview.tsx`, `workload/WorkloadSections.tsx`, `ui/src/components/metrics/HistoryChart.tsx`, `ui/src/components/PodsTable.tsx`, `ui/src/components/PodsUsageTable.tsx`, `ui/src/components/workload/RolloutPanel.tsx`
+- **q3-8** (after q3-7): `ui/src/components/inspector/frame/InspectorFrame.tsx`, `ui/src/components/inspector/InspectorView.tsx`, `ui/src/components/inspector/ObjectInspector.tsx`, `ui/src/components/inspector/InspectorEnvironment.tsx`, `ui/src/components/inspector/InspectorPodConfig.tsx`, `ui/src/components/inspector/InspectorPodSpec.tsx`, `ui/src/components/portForward/PortForwardDialog.tsx`, `ui/src/components/portForward/ServicePortPopover.tsx`, `ui/src/components/terminal/PodExecPicker.tsx`, `ui/src/components/yaml/ManifestEditor.tsx`
+- **q3-7** (after q3-6; optional; shares files with q3-6): `ui/src/lib/metrics/usage.ts` (only `NO_VALUE`), `ui/src/App.tsx`, and the em-dash literal sites in `ui/src/components/inspector/InspectorUsage.tsx`, `InspectorView.tsx`, `object/NodePods.tsx`, `object/ObjectBody.tsx`, `object/ServiceEndpointsSection.tsx`, `ObjectInspector.tsx`, `workload/ConditionsTable.tsx`, `workload/WorkloadOverview.tsx`, `workload/WorkloadSections.tsx`, `ui/src/components/metrics/HistoryChart.tsx`, `ui/src/components/PodsTable.tsx`, `ui/src/components/PodsUsageTable.tsx`, `ui/src/components/workload/RolloutPanel.tsx`
 
 READ-ONLY (planner-owned acceptance tests, never edit):
-`ui/src/index.refresh.css.test.ts`, `ui/src/App.refresh.header.test.tsx`, `ui/src/nilGlyph.test.ts`, `ui/src/components/PodsTable.refresh.test.tsx`, `ResourceTable.refresh.test.tsx`, `PodsTable.rowActions.test.tsx`, `PodsStatusChips.refresh.test.tsx`, `ContextPicker.ghost.test.tsx`, `icons/IconButton.ghost.test.tsx`, `list/RowMenu.ghost.test.tsx`, `list/ListFrame.refresh.test.tsx`, `shell/Sidebar.helmAlign.test.tsx`, `inspector/InspectorView.refresh.test.tsx`; every other existing `*.test.ts(x)`; `ui/src/testing/**`.
+`ui/src/index.refresh.css.test.ts`, `ui/src/App.refresh.header.test.tsx`, `ui/src/nilGlyph.test.ts`, `ui/src/monoWeight.test.ts`, `ui/src/components/PodsTable.refresh.test.tsx`, `ResourceTable.refresh.test.tsx`, `PodsTable.rowActions.test.tsx`, `PodsStatusChips.refresh.test.tsx`, `ContextPicker.ghost.test.tsx`, `icons/IconButton.ghost.test.tsx`, `list/RowMenu.ghost.test.tsx`, `list/ListFrame.refresh.test.tsx`, `shell/Sidebar.helmAlign.test.tsx`, `inspector/InspectorView.refresh.test.tsx`; every other existing `*.test.ts(x)`; `ui/src/testing/**`.
 
 FORBIDDEN: Zone A (`zones.toml`), `crates/**`, `ui/package.json`, `ui/pnpm-lock.yaml`, `ui/src/lib/bindings.ts`, `ui/src/lib/api.ts`, `docs/vi/TASKS.md`; new dependency; hex colour outside the token blocks (ESLint C1); glyph icons (#36); removing a test id, role or aria-label; `opacity-0` or `tabindex=-1` on a row action; `console.*`.
 
@@ -31,6 +32,7 @@ FORBIDDEN: Zone A (`zones.toml`), `crates/**`, `ui/package.json`, `ui/pnpm-lock.
 - [ ] 6. q3-5 picker + sidebar: `pnpm exec vitest run src/components/ContextPicker src/components/shell`
 - [ ] 7. q3-6 inspector: `pnpm exec vitest run src/components/inspector`
 - [ ] 8. q3-7 nil glyph (optional): `pnpm exec vitest run src/nilGlyph.test.ts`
+- [ ] 8b. q3-8 mono weight: `pnpm exec vitest run src/monoWeight.test.ts src/components/inspector`
 - [ ] 9. `just ui-check` and `just guard` (zoneA=0, zoneB=0, test-integrity clean)
 - [ ] 10. Evidence EVD-cs-ui-q3-1 (deferred pre-demo, DECISIONS #32), EVD-cs-ui-q3-2 (logs)
 - [ ] 11. Claude review (a11y checklist: status not colour-only, focus ring, 24px targets, reduced motion, both themes)
@@ -68,7 +70,8 @@ No Rust build. `just check` is not required (no Rust touched).
 | q3-5 | `src/components/shell/Sidebar.helmAlign.test.tsx` | 2 / 2 | Helm `gap-1.5` vs group `gap-1`; `border-l-2` |
 | q3-6 | `src/components/inspector/InspectorView.refresh.test.tsx` | 3 / 3 | `truncate` on name; boxed chip; bordered container card |
 | q3-7 | `src/nilGlyph.test.ts` | 1 / 2 | em-dash string literals in UI files |
+| q3-8 | `src/monoWeight.test.ts` | 1 / 2 | 11 `mono` + `font-semibold/medium` sites |
 
-Total red: 49. Green guards inside the new files (AA contrast, `--spacing-hit`, reduced-motion block, focus ring, tabular-nums, reconnecting stays warn, ARIA state) must stay green.
+Total red: 50. Green guards inside the new files (AA contrast, `--spacing-hit`, reduced-motion block, focus ring, tabular-nums, reconnecting stays warn, ARIA state) must stay green.
 
 Existing-suite note: stub `IconButton.tsx` adds an ignored `variant` prop; `pnpm exec tsc --noEmit` is clean at the red commits.

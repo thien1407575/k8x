@@ -22,6 +22,7 @@ The maintainer reports the shipped UI is "still ugly": text/icon display errors 
 | q3-4 | Pods header: drop the repeated scope line (single namespace), neutral Live, status chips onto their own token-only row, idle bulk hint becomes `sr-only`. |
 | q3-5 | Quiet context picker (still a native select); Helm row on the group-header grid. |
 | q3-6 | Inspector header: wrapped (not ellipsised) name, unboxed state chip and namespace, container blocks without nested cards. |
+| q3-8 | Regular-weight mono: drop `font-medium/semibold/bold` from `mono` text (11 sites in 10 files: Inspector headings and container name, object inspector name, env/config/spec names, three dialog titles, manifest editor label). Order: after q3-7. |
 | q3-7 | One nil glyph: UI components import `EMPTY_GLYPH` (pure source dedupe, no visible change). Lowest priority; may be deferred. |
 
 Out of scope: Rust, IPC, `bindings.ts`, `docs/vi/TASKS.md`, dependencies, new icons, behaviour changes, theme persistence, the window chrome theme.
@@ -39,11 +40,11 @@ Confirmed and addressed:
 - Row actions are boxed and always visible (row menu 60% opacity, Logs boxed). q3-3.
 - Helm row is about 4px right of group labels (`gap-1.5` vs `gap-1` + 2px `border-l`). q3-5.
 - Inspector name truncated; header chips and container cards boxed. q3-6.
+- Heavy mono: `mono` combined with `font-semibold`/`font-medium` at 11 sites (`InspectorFrame.tsx:119,128`, `InspectorView.tsx:731`, `ObjectInspector.tsx:768`, `InspectorEnvironment.tsx:304`, `InspectorPodConfig.tsx:314`, `InspectorPodSpec.tsx:225`, `PortForwardDialog.tsx:242`, `ServicePortPopover.tsx:231`, `PodExecPicker.tsx:115`, `ManifestEditor.tsx:335`). q3-8. The LogsView level tag (`LogsView.tsx:598`) is a label, not a name, and is exempt.
 
 Not confirmed in code (called out, NOT fixed, no test written):
 
 - "Mixed dash glyphs": the source already uses one em dash everywhere (`EMPTY_GLYPH`, `NO_VALUE`, ~28 literals). q3-7 only dedupes the declarations; visible mixing, if any, comes from data.
-- "Heavy mono": no `font-weight` is set on `.mono`; the weight is a fallback-font artifact. The `"Cascadia Mono"` stack entry in q3-1 is the only lever.
 - "Cluster name appears 4 times": the code shows at most the picker, banner and one more; a `ClusterNameOnce` test already pins part of it. The fourth occurrence could not be located statically; needs a live-app look.
 - "Thick scrollbar": already a themed 10px scrollbar (`index.css`). No change.
 - "Inspector tabs wrap": no wrapping found in `InspectorTabs.tsx` (single scroll row). No change.
@@ -59,7 +60,7 @@ Existing tests must NOT be edited by implementers. None of the slices is expecte
 ## Open questions (default applied)
 
 1. Rest opacity of row actions: keep `opacity-60` (default; no test change) or `opacity-40` (R-1)? Recommend keep `opacity-60`: contrast of a dimmed control at 40% falls below 3:1.
-2. q3-7 (nil glyph dedupe, 14 files, no visible change): do now or defer? Recommend defer unless the queue is idle; value is drift protection only.
+2. q3-7 (nil glyph dedupe, 14 files, no visible change) and q3-8 (mono weight, 10 files): do now or defer? q3-8 changes visible weight; q3-7 does not. Recommend q3-8 now (maintainer-visible), q3-7 deferred unless the queue is idle (drift protection only).
 3. Live status text keeps `updated Ns ago` (default) while only the tone becomes neutral; the mockup shows bare `Live`. Recommend keep the age text: it is the only staleness signal besides the `stale` label.
 
 ## Accessibility (must not regress)
