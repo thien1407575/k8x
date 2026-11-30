@@ -16,7 +16,7 @@ At a normal window size (1280x800) the title bar no longer overlaps or wraps, th
 ## 3. Behaviour
 
 F1. The title bar never overlaps: a long breadcrumb shortens (crumbs end with an ellipsis and show the full text on hover) before it can touch the buttons or the context select. The new-window, terminal and settings buttons, `Mark as safe` and the namespace button always stay on one line.
-F2. The context name is shown once in the title bar area (the banner button). The status pill shows the environment, the version and the connection state, not the name again.
+F2. The context name is shown once in the title bar area (the banner button). The status pill shows the environment, the version and the connection state; its copy of the name is hidden visually but still announced by screen readers.
 F3. On a cluster-scoped list (Nodes, Namespaces) the namespace button reads `Namespace · n/a · cluster-scoped`. The explanatory sentence is not on screen; it is the tooltip and is announced to screen readers.
 F4. The namespace menu opens leftwards from its button and always fits inside the window. The page never scrolls sideways because of it.
 F5. If you scope a namespaced list to All namespaces (or to one namespace) and then open Nodes, Namespaces or any other cluster-scoped list, the next namespaced list you open uses the same scope, not the context default. Before any namespaced list was opened the context default still applies.

@@ -65,6 +65,8 @@ describe("Pod inspector text (defect 6)", () => {
     expect(value.getAttribute("title") ?? "").toMatch(ISO);
   });
 
+  // Two sources at base: the Created row and the running container's `Running since <instant>` line
+  // (`stateText` in lib/inspect/inspect.ts is pinned by inspect.test.ts, so q4-7 formats it in InspectorView).
   it("no raw RFC 3339 instant is visible text anywhere in the Overview", async () => {
     await ready();
     const visible = Array.from(document.body.querySelectorAll("*"))

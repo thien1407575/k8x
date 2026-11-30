@@ -14,8 +14,8 @@ No Rust, no `bindings.ts`, no `package.json`, no Zone A file, no new dependency.
 |---|---|---|
 | q4-1 | 7 | Scrollbars without arrow buttons (`index.css`). |
 | q4-2 | 3 | Namespace scope survives a visit to a cluster-scoped list (App fallback). |
-| q4-3 | 1, 2 | Components of the top bar: scope control, breadcrumb, context select. |
-| q4-4 (after q4-2, q4-3) | 1, 5 | `App.tsx`: title-bar grid cells, status pill without the context name, Nodes usage headers. |
+| q4-3 | 1, 2 | Components of the top bar: scope control, breadcrumb. |
+| q4-4 (after q4-2, q4-3) | 1, 5 | `App.tsx`: title-bar grid cells, status pill name made `sr-only`, Nodes usage headers; `ContextPicker.tsx` width cap. |
 | q4-5 | 4, 5 | List layout: shrinkable frame, content-sized tables, Name before Namespace, no-wrap cells. |
 | q4-6 (after q4-5) | 5 | Cell text: `<none>` / `<unset>` and "N/A (reason)" become the empty glyph. |
 | q4-7 | 6 | Inspector: relative times, `Ready` wording, `YAML` section title, cropped Topology canvas. |
@@ -48,10 +48,12 @@ Out of scope:
 
 ## Rulings needed
 
-Existing tests are not edited. Three existing tests pin today's behaviour and constrain the design:
+Existing tests are not edited. Existing tests pin today's behaviour and constrain the design:
 
 - `NamespaceScope.test.tsx:94` pins the text and test id of `ns-scope-reason`, so the reason becomes `sr-only` (kept in DOM and in the `title`), exactly how q3-4 handled the bulk hint.
 - `index.css.test.ts:195` pins `scrollbar-color` and the webkit thumb rule, so q4-1 adds `scrollbar-width: thin` and a hidden `::-webkit-scrollbar-button` instead of removing `scrollbar-color`. If the live check (EVD-cs-ui-q4-3) shows arrows remain, removing `scrollbar-color` needs an `integrity-ack` edit of that test; the worker must escalate, not edit.
+- `App.icons.test.tsx:139-142` pins the status pill's `context` icon and the name in its `textContent`, so the pill keeps both and the name only becomes `sr-only` (OQ-1).
+- `lib/inspect/inspect.test.ts` pins `stateText` (`Running since <instant>`), so the Inspector formats the instant in `InspectorView` and leaves `stateText` alone.
 - `App.stickyns.test.tsx` keeps pinning the tab; it stays green and unedited. The new regression lives in `App.q4.nsReset.test.tsx`.
 
 ## Open questions

@@ -102,8 +102,9 @@ const classes = (el: HTMLElement) => el.className.split(/\s+/);
 const leftCell = () => screen.getByTestId("titlebar-logo").parentElement as HTMLElement;
 const rightCell = () => screen.getByTestId("context-picker").parentElement as HTMLElement;
 const CLUSTER = "prod-eu-west";
-/** Visible occurrences of the context name in the whole window (native <option> rows excluded). */
-const nameOccurrences = () => screen.queryAllByText(CLUSTER, { ignore: "option, script, style" });
+/** Visible occurrences of the context name in the whole window (native <option> rows and `sr-only` text excluded). */
+const nameOccurrences = () =>
+  screen.queryAllByText(CLUSTER, { ignore: "option, script, style" }).filter((e) => e.closest(".sr-only") === null);
 
 beforeEach(() => {
   fake.subs.length = 0;
@@ -150,9 +151,18 @@ describe("App title bar — the context name is shown once (defect 1)", () => {
     render(<App />);
     await connectTo(CLUSTER);
     // The banner chip is the single visible text node; the select value is not a text node and the
-    // status bar / tabs / breadcrumb do not repeat it.
+    // status bar / tabs / breadcrumb do not repeat it. The status pill keeps the name as `sr-only` text
+    // (App.icons.test.tsx pins `banner.textContent` to contain it and the `context` icon).
     expect(nameOccurrences()).toHaveLength(1);
     expect(screen.getByTestId("cluster-banner").textContent).toBe(CLUSTER);
+  });
+
+  it("guard: the status pill still announces the name (sr-only) and keeps the context icon", async () => {
+    render(<App />);
+    await connectTo(CLUSTER);
+    const pill = screen.getByTestId("banner-pill");
+    expect(pill.textContent).toContain(CLUSTER);
+    expect(pill.querySelector('[data-icon="context"]')).not.toBeNull();
   });
 
   it("guard: the banner button and the picker keep their accessible names", async () => {

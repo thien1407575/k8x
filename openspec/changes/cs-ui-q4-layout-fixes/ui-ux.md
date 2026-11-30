@@ -13,7 +13,7 @@
 - Left cell spans the `auto` and `1fr` columns (`col-end-3`), `min-w-0 overflow-hidden`. Only the breadcrumb shrinks; crumbs end with an ellipsis and carry `title` = full text.
 - Right cell `whitespace-nowrap`; each control `shrink-0`. Context select `max-w-48`.
 - Cluster-scoped list: trigger text `Namespace · n/a · cluster-scoped`; the reason is `sr-only` plus the trigger `title`.
-- Status pill (bottom bar): `[ENV] v1.xx • connected`; no context name.
+- Status pill: `[context icon] [ENV] v1.xx • connected`; the context name inside the pill is `sr-only` (hidden visually, still in the accessibility tree).
 - At 1024x700 the breadcrumb loses width first, then the select; no control wraps.
 
 ## 2. Namespace menu
@@ -36,7 +36,7 @@ Name                     Namespace         Status     ...                  <- Na
 
 ## 4. Inspector
 
-- Overview: `Created  3d ago` (title = instant); conditions `Since` the same; container line `api  • Ready` or `Not ready` with the existing tone.
+- Overview: `Created  3d ago` (title = instant); conditions `Since` the same; container state `Running since 3d ago` (title = instant); container line `api  • Ready` or `Not ready` with the existing tone.
 - YAML tab: section title `YAML`.
 - Topology: svg cropped to the drawn nodes (viewBox starts at the first node minus 24px padding).
 
