@@ -579,7 +579,7 @@ function InspectorViewInner({
     showData && !deleted ? (
       <span
         data-testid="inspector-status"
-        className={`rounded border border-border px-1.5 py-0.5 font-medium ${STATUS_CLASS[statusTone(data.status)]}`}
+        className={`py-0.5 font-medium ${STATUS_CLASS[statusTone(data.status)]}`}
       >
         {displayText(data.status)}
       </span>
@@ -587,7 +587,7 @@ function InspectorViewInner({
 
   const chips = (
     <>
-      <span className="rounded border border-border px-1.5 py-0.5">{displayText(namespace)}</span>
+      <span className="text-muted">{displayText(namespace)}</span>
       {copyStatus !== null && (
         <span data-testid="inspector-copy-status" role="status" className={copyStatus === "Copied" ? "text-ok" : "text-err"}>
           {copyStatus}
@@ -725,7 +725,7 @@ function InspectorViewInner({
               <section
                 key={c.name}
                 data-testid={`inspector-container-${c.name}`}
-                className="rounded border border-border bg-panel/50 p-2.5"
+                className="border-t border-border pt-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="mono text-sm font-semibold">
