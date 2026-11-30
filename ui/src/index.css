@@ -187,6 +187,8 @@ pre,
     caret-color: var(--color-accent);
     /* Chromium/WebView2 121+; WebKit fallback below. */
     scrollbar-color: var(--color-faint) transparent;
+    /* thin: no arrow buttons on Chromium/WebView2 (cs-ui-q4 defect 7). */
+    scrollbar-width: thin;
   }
 
   /* k8x-light (ui-shell §8): overrides EVERY @theme colour token.
@@ -254,6 +256,10 @@ pre,
   ::-webkit-scrollbar-thumb {
     background-color: var(--color-faint);
     border-radius: 5px;
+  }
+
+  ::-webkit-scrollbar-button {
+    display: none;
   }
 
   ::-webkit-scrollbar-track {
