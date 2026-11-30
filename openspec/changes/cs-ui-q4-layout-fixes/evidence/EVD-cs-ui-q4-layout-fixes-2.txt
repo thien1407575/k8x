@@ -1,0 +1,9 @@
+EVD-cs-ui-q4-2 — slice logs (vitest, via `just ui-check`)
+
+== q4-4 (title-bar cells, Mark as safe nowrap, pill name sr-only, Nodes CPU/MEM headers, ContextPicker max-w-48) ==
+just ui-check: Test Files 5 failed | 505 passed (510); Tests 21 failed | 5170 passed (5191)
+All 21 failures belong to LATER slices (q4-5 .. q4-8):
+  q4.components.test.tsx: ListFrame (2), TopologyGraph (1), PodsStatusChips (1), Sidebar (2)
+  q4.theme-and-source.test.ts: displayCell (4)
+  PodsTable.q4.test.tsx (3), ResourceTable.q4.test.tsx (4), InspectorView.q4.test.tsx (4)
+No failure in App.q4.titlebar.test.tsx or in "Nodes usage headers" (q4-4 reds now green).
