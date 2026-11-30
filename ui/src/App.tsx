@@ -1890,8 +1890,22 @@ export default function App() {
   /** CS-43: latest kind index for command handlers (cluster-scoped pin, scope gate). */
   const navKindIndexRef = useRef(navKindIndex);
   navKindIndexRef.current = navKindIndex;
+  /**
+   * cs-ui-q4 q4-2: last-known namespace scope per cluster. A cluster-scoped list
+   * (Nodes, Namespaces) replaces the unpinned namespaced preview tab, so
+   * `stickyNamespace` returns null; without this the scope would reset to the
+   * context default. Written only from a real sticky value (idempotent).
+   */
+  const lastScopeRef = useRef<Map<string, string>>(new Map());
+  const stickyScope = stickyNamespace(shell, windowClusterId, isNamespaced);
+  if (windowClusterId !== null && stickyScope !== null) {
+    lastScopeRef.current.set(windowClusterId, stickyScope);
+  }
   const currentNamespace =
-    stickyNamespace(shell, windowClusterId, isNamespaced) ?? pinned?.defaultNamespace ?? "";
+    stickyScope ??
+    (windowClusterId === null ? undefined : lastScopeRef.current.get(windowClusterId)) ??
+    pinned?.defaultNamespace ??
+    "";
   /** Latest value for command handlers / async callbacks (like liveActivityRef). */
   const currentNamespaceRef = useRef(currentNamespace);
   currentNamespaceRef.current = currentNamespace;
