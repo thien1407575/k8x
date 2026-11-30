@@ -44,7 +44,7 @@ FORBIDDEN: Zone A (`zones.toml`), `crates/**`, `ui/package.json`, `ui/pnpm-lock.
 
 - [x] 0. Planner: docs + red tests (`[red]` commits `571f2905`, `cec3a37b`, docs `bf519095`, then the review-fix commit).
 - [ ] 1. Design gate: `design-review.md` APPROVED bound to a commit (OQ-1..OQ-6 ruled or defaults accepted).
-- [ ] 2. q4-1 scrollbars: `pnpm -C ui exec vitest run src/q4.theme-and-source.test.ts src/index.css.test.ts -t "scrollbar"`
+- [x] 2. q4-1 scrollbars: `pnpm -C ui exec vitest run src/q4.theme-and-source.test.ts src/index.css.test.ts -t "scrollbar"`
 - [ ] 3. q4-2 scope reset: `pnpm -C ui exec vitest run src/App.q4.nsReset.test.tsx src/App.stickyns.test.tsx src/App.nsScope.test.tsx src/lib/shell`
 - [ ] 4. q4-3 top-bar components: `pnpm -C ui exec vitest run src/components/NamespaceScope src/components/shell`
 - [ ] 5. q4-4 top-bar App: `pnpm -C ui exec vitest run src/App.q4.titlebar.test.tsx src/App.icons.test.tsx src/App.stickyns.test.tsx src/App.window.test.tsx src/App.emptyState.test.tsx src/App.live.test.tsx src/App.shell.test.tsx src/App.authwait.test.tsx src/components/ContextPicker src/components/shell` and, for the Nodes headers, `pnpm -C ui exec vitest run src/q4.theme-and-source.test.ts -t "Nodes usage" ` plus `src/components/ResourceTable.usage.test.tsx`
