@@ -75,3 +75,5 @@ No Rust build. `just check` is not required (no Rust touched).
 Total red: 50. Green guards inside the new files (AA contrast, `--spacing-hit`, reduced-motion block, focus ring, tabular-nums, reconnecting stays warn, ARIA state) must stay green.
 
 Existing-suite note: stub `IconButton.tsx` adds an ignored `variant` prop; `pnpm exec tsc --noEmit` is clean at the red commits.
+
+Checks at the last `[red]` commit: full `pnpm exec vitest run` = 50 failed (exactly the red tests above) / 5083 passed (no pre-existing test broken); `pnpm exec tsc --noEmit` clean; eslint clean on all 14 new test files; `BASE_REF=66dae06e just guard` zoneA=0 zoneB=0, test-integrity OK.
