@@ -6,7 +6,16 @@ import type { ReactElement } from "react";
 import { conditionRowsOf, type ConditionRow } from "../../../lib/inspect/workload/conditions";
 import { displayText } from "../../../lib/inspect/inspect";
 import { EMPTY_GLYPH } from "../../../lib/table/emptyGlyph";
+import { ageText } from "../../../lib/inspect/events";
 import HealthChip from "./HealthChip";
+
+/** "3d ago" for a parseable instant (the instant goes in the cell title); raw text otherwise. */
+function sinceText(since: string | null): string {
+  if (since === null) return EMPTY_GLYPH;
+  const ms = Date.parse(since);
+  if (Number.isNaN(ms)) return displayText(since);
+  return `${ageText(Math.max(0, Math.floor((Date.now() - ms) / 1000)))} ago`;
+}
 
 export default function ConditionsTable({ doc }: { doc: Record<string, unknown> }): ReactElement | null {
   const rows = conditionRowsOf(doc);
@@ -42,7 +51,12 @@ function ConditionLine({ row }: { row: ConditionRow }): ReactElement {
           <HealthChip tone={row.tone} label={row.state} />
         </td>
         <td className="mono py-0.5 pr-2 [overflow-wrap:anywhere]">{row.reason === null ? EMPTY_GLYPH : displayText(row.reason)}</td>
-        <td className="mono py-0.5 [overflow-wrap:anywhere]">{row.since === null ? EMPTY_GLYPH : displayText(row.since)}</td>
+        <td
+          className="mono py-0.5 [overflow-wrap:anywhere]"
+          title={row.since !== null && !Number.isNaN(Date.parse(row.since)) ? displayText(row.since) : undefined}
+        >
+          {sinceText(row.since)}
+        </td>
       </tr>
       {row.message !== null && (
         <tr>
