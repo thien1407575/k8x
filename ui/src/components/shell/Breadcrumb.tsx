@@ -40,6 +40,7 @@ export default function Breadcrumb({ crumbs, onRun }: BreadcrumbProps) {
               type="button"
               data-testid={`breadcrumb-${crumb.level}`}
               aria-label={`Change ${crumb.level}: ${crumb.text}`}
+              title={crumb.text}
               onClick={() => onRun(crumb.request)}
               className="max-w-40 truncate rounded px-1 py-0.5 text-muted transition-colors hover:bg-panel2 hover:text-fg"
             >
