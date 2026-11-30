@@ -1,0 +1,17 @@
+EVD-cs-ui-q3-2: real logs (2026-11-30, branch ai/cc/cs-ui-q3-design-refresh)
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          -> clean
+pnpm -C ui lint (eslint .)            -> clean
+pnpm -C ui test --run (vitest)        -> Test Files 501 passed (501); Tests 5133 passed (5133); exit 0
+  (stderr "HTMLCanvasElement.prototype.getContext not implemented" from xterm in jsdom is pre-existing noise)
+
+$ BASE_REF=66dae06e just guard
+zone-guard: branch=ai/cc/cs-ui-q3-design-refresh base=66dae06e changed=42 zoneA=0 zoneB=0
+test-integrity: OK
+
+Notes:
+- q3-6 uses [overflow-wrap:anywhere] instead of break-all: pre-existing inspector.noBreakAll.test.ts bans break-all; the q3 test accepts the equivalent.
+- Rest opacity of row actions kept at opacity-60 (proposal R-1 default), so RowMenu.hit.test.tsx is unchanged.
+- No Rust built (UI lane); just check / just it not run.
+- EVD-cs-ui-q3-1 (screenshots) deferred pre-demo per DECISIONS #32.

@@ -27,14 +27,14 @@ FORBIDDEN: Zone A (`zones.toml`), `crates/**`, `ui/package.json`, `ui/pnpm-lock.
 - [x] 1. Design gate: `design-review.md` APPROVED bound to commit.
 - [x] 2. q3-1 tokens, fonts, tint: `cd ui && pnpm exec vitest run src/index.refresh.css.test.ts src/index.css.test.ts src/kindColors.css.test.ts`
 - [x] 3. q3-2 neutral status + grid: `pnpm exec vitest run src/components/PodsTable src/components/ResourceTable`
-- [ ] 4. q3-3 ghost buttons: `pnpm exec vitest run src/components/icons src/components/list src/components/PodsTable`
-- [ ] 5. q3-4 header: `pnpm exec vitest run src/App.refresh.header.test.tsx src/App.subset.test.tsx src/App.live.test.tsx src/components/list src/components/PodsStatusChips`
-- [ ] 6. q3-5 picker + sidebar: `pnpm exec vitest run src/components/ContextPicker src/components/shell`
-- [ ] 7. q3-6 inspector: `pnpm exec vitest run src/components/inspector`
-- [ ] 8. q3-7 nil glyph (optional): `pnpm exec vitest run src/nilGlyph.test.ts`
-- [ ] 8b. q3-8 mono weight: `pnpm exec vitest run src/monoWeight.test.ts src/components/inspector`
-- [ ] 9. `just ui-check` and `just guard` (zoneA=0, zoneB=0, test-integrity clean)
-- [ ] 10. Evidence EVD-cs-ui-q3-1 (deferred pre-demo, DECISIONS #32), EVD-cs-ui-q3-2 (logs)
+- [x] 4. q3-3 ghost buttons: `pnpm exec vitest run src/components/icons src/components/list src/components/PodsTable`
+- [x] 5. q3-4 header: `pnpm exec vitest run src/App.refresh.header.test.tsx src/App.subset.test.tsx src/App.live.test.tsx src/components/list src/components/PodsStatusChips`
+- [x] 6. q3-5 picker + sidebar: `pnpm exec vitest run src/components/ContextPicker src/components/shell`
+- [x] 7. q3-6 inspector: `pnpm exec vitest run src/components/inspector`
+- [x] 8. q3-7 nil glyph (optional): `pnpm exec vitest run src/nilGlyph.test.ts`
+- [x] 8b. q3-8 mono weight: `pnpm exec vitest run src/monoWeight.test.ts src/components/inspector`
+- [x] 9. `just ui-check` and `just guard` (zoneA=0, zoneB=0, test-integrity clean)
+- [x] 10. Evidence EVD-cs-ui-q3-1 (deferred pre-demo, DECISIONS #32), EVD-cs-ui-q3-2 (logs: `evidence/EVD-cs-ui-q3-design-refresh-2.txt`)
 - [ ] 11. Claude review (a11y checklist: status not colour-only, focus ring, 24px targets, reduced motion, both themes)
 
 ## Verification
