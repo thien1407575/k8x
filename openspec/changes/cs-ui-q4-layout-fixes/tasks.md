@@ -46,7 +46,7 @@ FORBIDDEN: Zone A (`zones.toml`), `crates/**`, `ui/package.json`, `ui/pnpm-lock.
 - [ ] 1. Design gate: `design-review.md` APPROVED bound to a commit (OQ-1..OQ-6 ruled or defaults accepted).
 - [x] 2. q4-1 scrollbars: `pnpm -C ui exec vitest run src/q4.theme-and-source.test.ts src/index.css.test.ts -t "scrollbar"`
 - [ ] 3. q4-2 scope reset: `pnpm -C ui exec vitest run src/App.q4.nsReset.test.tsx src/App.stickyns.test.tsx src/App.nsScope.test.tsx src/lib/shell`
-- [ ] 4. q4-3 top-bar components: `pnpm -C ui exec vitest run src/components/NamespaceScope src/components/shell`
+- [x] 4. q4-3 top-bar components: `pnpm -C ui exec vitest run src/components/NamespaceScope src/components/shell`
 - [ ] 5. q4-4 top-bar App: `pnpm -C ui exec vitest run src/App.q4.titlebar.test.tsx src/App.icons.test.tsx src/App.stickyns.test.tsx src/App.window.test.tsx src/App.emptyState.test.tsx src/App.live.test.tsx src/App.shell.test.tsx src/App.authwait.test.tsx src/components/ContextPicker src/components/shell` and, for the Nodes headers, `pnpm -C ui exec vitest run src/q4.theme-and-source.test.ts -t "Nodes usage" ` plus `src/components/ResourceTable.usage.test.tsx`
 - [ ] 6. q4-5 list layout: `pnpm -C ui exec vitest run src/components/PodsTable src/components/ResourceTable src/components/list src/App.tableWiring.test.tsx src/App.columns.test.tsx src/App.resources.test.tsx` and, for the new frame test only, `pnpm -C ui exec vitest run src/q4.components.test.tsx -t ListFrame`
 - [ ] 7. q4-6 cell text: `pnpm -C ui exec vitest run src/lib/table src/components/ResourceTable src/components/PodsTable.labels.test.tsx` and `pnpm -C ui exec vitest run src/q4.theme-and-source.test.ts -t displayCell`
