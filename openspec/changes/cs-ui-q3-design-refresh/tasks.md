@@ -26,7 +26,7 @@ FORBIDDEN: Zone A (`zones.toml`), `crates/**`, `ui/package.json`, `ui/pnpm-lock.
 - [x] 0. Planner: docs + red tests (`[red]` commits) + `IconButton` stub.
 - [x] 1. Design gate: `design-review.md` APPROVED bound to commit.
 - [x] 2. q3-1 tokens, fonts, tint: `cd ui && pnpm exec vitest run src/index.refresh.css.test.ts src/index.css.test.ts src/kindColors.css.test.ts`
-- [ ] 3. q3-2 neutral status + grid: `pnpm exec vitest run src/components/PodsTable src/components/ResourceTable`
+- [x] 3. q3-2 neutral status + grid: `pnpm exec vitest run src/components/PodsTable src/components/ResourceTable`
 - [ ] 4. q3-3 ghost buttons: `pnpm exec vitest run src/components/icons src/components/list src/components/PodsTable`
 - [ ] 5. q3-4 header: `pnpm exec vitest run src/App.refresh.header.test.tsx src/App.subset.test.tsx src/App.live.test.tsx src/components/list src/components/PodsStatusChips`
 - [ ] 6. q3-5 picker + sidebar: `pnpm exec vitest run src/components/ContextPicker src/components/shell`
