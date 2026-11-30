@@ -8,23 +8,23 @@
 @theme {
   /* cs-45: minimum pointer target (min-h-hit / min-w-hit); a size, no theme override. */
   --spacing-hit: 24px;
-  --color-bg: #0d1015;
+  --color-bg: #0f1114;
   /* cs-49: modal backdrop; alpha comes from the class modifier (bg-scrim/50). */
   --color-scrim: #000000;
-  --color-bg2: #12161d;
-  --color-panel: #161b23;
-  --color-panel2: #1b212b;
-  --color-border: #252c38;
-  --color-border2: #2e3644;
-  --color-fg: #d9dee7;
-  --color-muted: #8b93a3;
-  /* cs-ui-q1 R4: was #5c6472 (3.19:1 on bg) — real content (Age/Node, log
-     timestamps, counts, freshness) needs >= 4.5:1 on all four surfaces. */
-  --color-faint: #808898;
-  --color-accent: #4c8dff;
+  --color-bg2: #14171b;
+  --color-panel: #1a1e23;
+  --color-panel2: #20252b;
+  --color-border: #22272e;
+  --color-border2: #343b45;
+  --color-fg: #e3e6ea;
+  --color-muted: #a0a8b3;
+  /* cs-ui-q1 R4: real content (Age/Node, log timestamps, counts, freshness)
+     needs >= 4.5:1 on all four surfaces. */
+  --color-faint: #858d99;
+  --color-accent: #5b97ff;
   --color-ok: #3fb950;
-  --color-warn: #d29922;
-  --color-err: #f85149;
+  --color-warn: #d6a02a;
+  --color-err: #ff6a5f;
   --color-info: #58a6ff;
   --color-prod: #ff6b6b;
   --color-ai: #bc8cff;
@@ -60,6 +60,21 @@
   --text-lg--line-height: 1.5;
 }
 
+/* Declared before the grouped html/body rules: no property overlaps, so the
+   order has no effect on the cascade. */
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family:
+    "Segoe UI Variable Text", -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* cs-ui-q2 (CS-06b-2c-2 D-4): the body sits on the type scale's sm step. */
+  font-size: var(--text-sm);
+  -webkit-font-smoothing: antialiased;
+  /* cs-ui-q1 R1: content (pod names, messages, events) is selectable;
+     only chrome is non-selectable (see the @layer base rule below). */
+}
+
 html,
 body,
 #root {
@@ -74,32 +89,11 @@ body {
   overflow: hidden;
 }
 
-body {
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-fg);
-  font-family:
-    -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  /* cs-ui-q2 (CS-06b-2c-2 D-4): the body sits on the type scale's sm step. */
-  font-size: var(--text-sm);
-  -webkit-font-smoothing: antialiased;
-  /* cs-ui-q1 R1: content (pod names, messages, events) is selectable;
-     only chrome is non-selectable (see the @layer base rule below). */
-}
-
 code,
 pre,
 .mono {
-  font-family: "Cascadia Code", "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace;
+  font-family: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace;
   user-select: text;
-}
-
-/* CS-05 B21 (ui-shell §5.3): error-tone table rows — PodsTable puts the
-   literal class `err` on rows whose status is CrashLoopBackOff/BackOff/
-   Evicted/Failed. Token-based tint (C1: no hex outside @theme); redundant
-   emphasis on top of the textual status chip (D3), never the only signal. */
-tr.err > td {
-  background-color: color-mix(in srgb, var(--color-err) 7%, transparent);
 }
 
 /* CS-10a (Zone C): terminal panel layout only — colours come from tokens
@@ -201,14 +195,14 @@ tr.err > td {
     color-scheme: light;
     --color-bg: #ffffff;
     --color-scrim: #0f1720;
-    --color-bg2: #f6f8fa;
-    --color-panel: #f0f3f6;
-    --color-panel2: #e8ecf0;
-    --color-border: #d0d7de;
-    --color-border2: #afb8c1;
-    --color-fg: #1f2328;
+    --color-bg2: #f5f6f8;
+    --color-panel: #eceef1;
+    --color-panel2: #e6e9ed;
+    --color-border: #dfe3e8;
+    --color-border2: #c3c9d1;
+    --color-fg: #1c2126;
     --color-muted: #4f5862;
-    --color-faint: #5a636d;
+    --color-faint: #5d6670;
     --color-accent: #0a58c2;
     --color-ok: #17702f;
     --color-warn: #7d5200;
@@ -220,7 +214,7 @@ tr.err > td {
     --color-group-cluster: #4a5866;
     --color-group-workloads: #1c5fd1;
     --color-group-config: #b04a00;
-    --color-group-network: #1a7a3a;
+    --color-group-network: #17702f;
     --color-group-storage: #7a5230;
     --color-group-access: #8a3fb0;
     --color-group-custom: #007568;
