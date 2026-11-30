@@ -60,6 +60,7 @@ import { Fragment, useCallback, useEffect, useId, useRef, useState, type Keyboar
 import type { Activity } from "../../lib/shell/activity";
 import { describePodSpec, podEvents, podUsage, resourcePodConfigRefs, secretReveal, type PodDescribe } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
+import { EMPTY_GLYPH } from "../../lib/table/emptyGlyph";
 import {
   displayText,
   envSourceText,
@@ -579,7 +580,7 @@ function InspectorViewInner({
     showData && !deleted ? (
       <span
         data-testid="inspector-status"
-        className={`rounded border border-border px-1.5 py-0.5 font-medium ${STATUS_CLASS[statusTone(data.status)]}`}
+        className={`py-0.5 font-medium ${STATUS_CLASS[statusTone(data.status)]}`}
       >
         {displayText(data.status)}
       </span>
@@ -587,7 +588,7 @@ function InspectorViewInner({
 
   const chips = (
     <>
-      <span className="rounded border border-border px-1.5 py-0.5">{displayText(namespace)}</span>
+      <span className="text-muted">{displayText(namespace)}</span>
       {copyStatus !== null && (
         <span data-testid="inspector-copy-status" role="status" className={copyStatus === "Copied" ? "text-ok" : "text-err"}>
           {copyStatus}
@@ -725,10 +726,10 @@ function InspectorViewInner({
               <section
                 key={c.name}
                 data-testid={`inspector-container-${c.name}`}
-                className="rounded border border-border bg-panel/50 p-2.5"
+                className="border-t border-border pt-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="mono text-sm font-semibold">
+                  <h4 className="mono text-sm text-fg">
                     {displayText(c.name)}
                     {c.kind === "init" ? " (init)" : c.kind === "ephemeral" ? " (ephemeral)" : ""}
                   </h4>
@@ -1065,7 +1066,7 @@ function InspectorViewInner({
               {data.conditions.map((cond, i) => (
                 <div key={`${cond.type}-${i}`}>
                   {displayText(cond.type)} · {displayText(cond.status)} ·{" "}
-                  {cond.reason === null ? "—" : displayText(cond.reason)}
+                  {cond.reason === null ? EMPTY_GLYPH : displayText(cond.reason)}
                 </div>
               ))}
             </div>
@@ -1084,7 +1085,7 @@ function InspectorViewInner({
               <span className="text-muted">Controlled by</span>
               <span data-testid="inspector-controlled-by" className="min-w-0">
                 {data.controlledBy === null ? (
-                  "—"
+                  EMPTY_GLYPH
                 ) : (
                   <OwnerLink
                     owner={{ ...data.controlledBy, apiVersion: podOwnerApiVersion(data.controlledBy.kind) }}

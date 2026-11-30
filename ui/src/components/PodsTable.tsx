@@ -66,7 +66,8 @@ export type StatusTone = "ok" | "warn" | "err" | "info" | "muted";
 
 /** Full class strings (Tailwind scans source — no dynamic `text-${tone}`). */
 const TONE_CLASS: Record<StatusTone, string> = {
-  ok: "text-ok",
+  // q3-2 (principle 1): healthy state is neutral — dot + text keep the default colour.
+  ok: "",
   warn: "text-warn",
   err: "text-err",
   info: "text-info",
@@ -84,6 +85,9 @@ export function statusTone(status: string): StatusTone {
   const tone = toneOfStatus(status);
   return tone === "neutral" ? "muted" : tone;
 }
+
+/** q3-2: restarts are red only above this count. */
+const RESTARTS_RED_ABOVE = 2;
 
 /** CS-35 (35-2): one age format for every list (lib/table/age); `null` → "—". */
 export const formatAge = formatAgeShort;
@@ -384,7 +388,7 @@ function headerTitle(col: string, usageUnavailable: boolean): string | undefined
  * — no glyph, no extra text node (DECISIONS #36, ui-ux §6).
  */
 function sortButtonClass(active: boolean, descending: boolean): string {
-  return `inline-flex select-none items-center gap-1 rounded px-1 outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
+  return `inline-flex select-none items-center gap-1 rounded outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
     active
       ? descending
         ? " after:border-x-4 after:border-t-4 after:border-x-transparent after:border-t-current after:content-['']"
@@ -1055,7 +1059,7 @@ export default function PodsTable({
                   )}
                   {isVisible("ready") && <td className="px-2 py-1">{pod.ready}</td>}
                   {isVisible("restarts") && (
-                    <td className={`px-2 py-1 text-right ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
+                    <td className={`px-2 py-1 text-right ${pod.restarts > RESTARTS_RED_ABOVE ? TONE_CLASS.err : ""}`}>
                       {pod.restarts}
                     </td>
                   )}
@@ -1093,7 +1097,13 @@ export default function PodsTable({
                     <td className="px-2 py-1">
                       <div className="flex justify-end gap-1">
                         {showLogs && (
-                          <IconButton icon="logs" label={`Logs for ${pod.name}`} onClick={() => onOpenLogs?.(pod)} />
+                          <IconButton
+                            icon="logs"
+                            variant="ghost"
+                            label={`Logs for ${pod.name}`}
+                            className="opacity-60 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100 focus-visible:opacity-100"
+                            onClick={() => onOpenLogs?.(pod)}
+                          />
                         )}
                         {rowMenu !== undefined && (
                           <RowMenuButton

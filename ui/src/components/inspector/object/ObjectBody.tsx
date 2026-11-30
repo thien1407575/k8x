@@ -47,6 +47,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElemen
 import type { ObjectView } from "../../../lib/api";
 import type { ResourceRef } from "../../../lib/bindings";
 import { copyText } from "../../../lib/clipboard";
+import { EMPTY_GLYPH } from "../../../lib/table/emptyGlyph";
 import { ageText } from "../../../lib/inspect/events";
 import {
   sanitizeStripped,
@@ -149,7 +150,7 @@ function isNotFound(err: unknown): boolean {
 
 /** "3d ago (2026-11-13T09:14:00Z)" — ui-ux §5.2 Created (age + timestamp). */
 function createdText(createdAt: string | null): string {
-  if (createdAt === null) return "—";
+  if (createdAt === null) return EMPTY_GLYPH;
   const ms = Date.parse(createdAt);
   if (Number.isNaN(ms)) return createdAt;
   const secs = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -250,7 +251,7 @@ function SectionRows({ rows }: { rows: readonly SectionRow[] }) {
             </span>
           </div>
         ) : (
-          <MetaRow key={`${r.label}-${i}`} label={r.label} value={r.value ?? "—"} />
+          <MetaRow key={`${r.label}-${i}`} label={r.label} value={r.value ?? EMPTY_GLYPH} />
         ),
       )}
     </>
@@ -545,13 +546,13 @@ function ServiceForwardSection({
               return (
                 <div key={p.port} role="row" data-testid="service-port-row" className={`${grid} border-b border-border py-1 last:border-b-0`}>
                   <span role="cell" className="mono min-w-0 truncate">
-                    {p.name !== null ? sanitizeStripped(p.name) : "—"}
+                    {p.name !== null ? sanitizeStripped(p.name) : EMPTY_GLYPH}
                   </span>
                   <span role="cell" className="mono">
                     {p.port}/{sanitizeStripped(p.protocol)}
                   </span>
                   <span role="cell" className="mono min-w-0 truncate">
-                    {p.targetPort !== null ? sanitizeStripped(String(p.targetPort)) : "—"}
+                    {p.targetPort !== null ? sanitizeStripped(String(p.targetPort)) : EMPTY_GLYPH}
                   </span>
                   <div role="cell" className="flex flex-wrap items-center gap-2">
                     <IconButton

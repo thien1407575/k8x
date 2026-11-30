@@ -332,7 +332,7 @@ export function ManifestEditor({
     >
       {/* Toolbar: object identity + the single Review button (§4.3–4.5). */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <span className="mono font-medium text-fg">{objectLabel}</span>
+        <span className="mono text-fg">{objectLabel}</span>
         <span className="text-muted">
           ns {nsLabel} · cluster {clusterId} · {view !== null ? view.format.toUpperCase() : "YAML"}
         </span>

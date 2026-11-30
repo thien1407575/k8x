@@ -5,6 +5,7 @@
  */
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import Icon from "../../icons/Icon";
+import { EMPTY_GLYPH } from "../../../lib/table/emptyGlyph";
 import { displayText } from "../../../lib/inspect/inspect";
 import { nextRunOf } from "../../../lib/inspect/workload/cron";
 import { podSelectorOf } from "../../../lib/inspect/workload/related";
@@ -16,7 +17,7 @@ import type { WorkloadChildren } from "./useWorkloadChildren";
 type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Rec) : {});
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
-const numText = (v: unknown): string => (typeof v === "number" && Number.isFinite(v) ? String(v) : "—");
+const numText = (v: unknown): string => (typeof v === "number" && Number.isFinite(v) ? String(v) : EMPTY_GLYPH);
 
 const TICK_MS = 30_000;
 
@@ -59,7 +60,7 @@ function inText(ms: number): string {
 
 function durationText(start: unknown, end: unknown, now: number): string {
   const s = typeof start === "string" ? Date.parse(start) : NaN;
-  if (Number.isNaN(s)) return "—";
+  if (Number.isNaN(s)) return EMPTY_GLYPH;
   const e = typeof end === "string" ? Date.parse(end) : now;
   const sec = Math.max(0, Math.round(((Number.isNaN(e) ? now : e) - s) / 1000));
   return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m` : `${Math.floor(sec / 3600)}h`;
@@ -98,7 +99,7 @@ function Facts({ kind, doc, now }: { kind: WorkloadKind; doc: Rec; now: number }
       return (
         <>
           <Fact label="Replicas">{`${numText(status.readyReplicas ?? 0)}/${desired} ready`}</Fact>
-          <Fact label="Strategy">{displayText(str(rec(spec.strategy).type) ?? "—")}</Fact>
+          <Fact label="Strategy">{displayText(str(rec(spec.strategy).type) ?? EMPTY_GLYPH)}</Fact>
           <Fact label="Selector">{displayText(podSelectorOf(doc) ?? "No selector")}</Fact>
         </>
       );
@@ -114,8 +115,8 @@ function Facts({ kind, doc, now }: { kind: WorkloadKind; doc: Rec; now: number }
       return (
         <>
           <Fact label="Replicas">{`${numText(status.readyReplicas ?? 0)}/${desired} ready`}</Fact>
-          <Fact label="Pod management">{displayText(str(spec.podManagementPolicy) ?? "—")}</Fact>
-          <Fact label="Update strategy">{displayText(str(rec(spec.updateStrategy).type) ?? "—")}</Fact>
+          <Fact label="Pod management">{displayText(str(spec.podManagementPolicy) ?? EMPTY_GLYPH)}</Fact>
+          <Fact label="Update strategy">{displayText(str(rec(spec.updateStrategy).type) ?? EMPTY_GLYPH)}</Fact>
         </>
       );
     case "Job":
@@ -130,12 +131,12 @@ function Facts({ kind, doc, now }: { kind: WorkloadKind; doc: Rec; now: number }
     case "CronJob":
       return (
         <>
-          <Fact label="Schedule">{displayText(str(spec.schedule) ?? "—")}</Fact>
+          <Fact label="Schedule">{displayText(str(spec.schedule) ?? EMPTY_GLYPH)}</Fact>
           <Fact label="Next run">
             <NextRun doc={doc} now={now} />
           </Fact>
-          <Fact label="Concurrency">{displayText(str(spec.concurrencyPolicy) ?? "—")}</Fact>
-          <Fact label="Last schedule">{displayText(str(status.lastScheduleTime) ?? "—")}</Fact>
+          <Fact label="Concurrency">{displayText(str(spec.concurrencyPolicy) ?? EMPTY_GLYPH)}</Fact>
+          <Fact label="Last schedule">{displayText(str(status.lastScheduleTime) ?? EMPTY_GLYPH)}</Fact>
           <Fact label="Suspend">{spec.suspend === true ? "Yes" : "No"}</Fact>
         </>
       );

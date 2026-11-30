@@ -311,10 +311,10 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
                 if (last !== undefined) focusRow(last.id);
               }
             }}
-            className={`flex h-6.5 cursor-pointer items-center gap-1.5 rounded pl-1.5 pr-1.5 text-sm font-semibold outline-none ${
+            className={`flex h-6.5 cursor-pointer items-center gap-1 rounded pl-1.5 pr-1.5 text-sm font-semibold outline-none ${
               helm.active
-                ? "border-l-2 border-fg bg-panel2 text-fg"
-                : "border-l-2 border-transparent text-fg hover:bg-panel"
+                ? "bg-panel2 text-fg"
+                : "text-fg hover:bg-panel"
             }`}
           >
             <Icon name="chevron-right" className="shrink-0 text-faint" />

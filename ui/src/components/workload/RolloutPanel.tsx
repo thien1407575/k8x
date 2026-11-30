@@ -18,6 +18,7 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { isMockMode } from "../../lib/api";
+import { EMPTY_GLYPH } from "../../lib/table/emptyGlyph";
 import { SafeReason, SAFE_DISABLED_CLASS, useSafeNudge } from "../mutation/ResourceActions";
 import {
   WORKLOAD_NEEDS_DESKTOP,
@@ -74,9 +75,9 @@ const NEUTRAL_BUTTON = "rounded border border-border bg-panel px-2 py-0.5 text-m
 
 /** `YYYY-MM-DD HH:MM` (UTC) of an RFC 3339 timestamp; `—` when absent/invalid. */
 function formatCreated(created: string | null): string {
-  if (created === null) return "—";
+  if (created === null) return EMPTY_GLYPH;
   const d = new Date(created);
-  if (Number.isNaN(d.getTime())) return "—";
+  if (Number.isNaN(d.getTime())) return EMPTY_GLYPH;
   const pad = (n: number): string => String(n).padStart(2, "0");
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
@@ -311,7 +312,7 @@ export default function RolloutPanel({
                     ))}
                   </td>
                   <td className="break-words pr-2 text-muted [overflow-wrap:anywhere]">
-                    {rev.changeCause !== null && rev.changeCause !== "" ? rev.changeCause : "—"}
+                    {rev.changeCause !== null && rev.changeCause !== "" ? rev.changeCause : EMPTY_GLYPH}
                   </td>
                   <td>
                     {rev.current ? (

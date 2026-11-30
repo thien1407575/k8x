@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+</head>
+<body>
+<title>k8x design refresh v1</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: a short brief on top, then one full app frame (fixed 1280x720, scrolls sideways on
+   narrow screens), then the finding-to-fix table and token deltas. The app frame uses the same
+   tokens as the page, so the theme toggle shows both k8x themes. */
+:root{
+  --bg:#ffffff; --chrome:#f5f6f8; --raised:#eceef1; --hover:#e6e9ed;
+  --line:#dfe3e8; --line2:#c3c9d1;
+  --fg:#1c2126; --muted:#4f5862; --faint:#5d6670;
+  --accent:#0a58c2; --on-accent:#ffffff;
+  --ok:#17702f; --warn:#7d5200; --err:#b4232b;
+  --g-workloads:#1c5fd1; --g-config:#b04a00; --g-network:#1a7a3a; --g-storage:#7a5230; --g-access:#8a3fb0; --g-cluster:#4a5866; --g-custom:#007568;
+  --ui:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:"Cascadia Code","Cascadia Mono","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1114; --chrome:#14171b; --raised:#1a1e23; --hover:#20252b;
+    --line:#22272e; --line2:#343b45;
+    --fg:#e3e6ea; --muted:#a0a8b3; --faint:#858d99;
+    --accent:#5b97ff; --on-accent:#0b1220;
+    --ok:#3fb950; --warn:#d6a02a; --err:#ff6a5f;
+    --g-workloads:#5c9dff; --g-config:#ff9b4a; --g-network:#4cc76e; --g-storage:#c89a6e; --g-access:#cc8cf0; --g-cluster:#9aa7b6; --g-custom:#4dd0b4;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1114; --chrome:#14171b; --raised:#1a1e23; --hover:#20252b;
+  --line:#22272e; --line2:#343b45;
+  --fg:#e3e6ea; --muted:#a0a8b3; --faint:#858d99;
+  --accent:#5b97ff; --on-accent:#0b1220;
+  --ok:#3fb950; --warn:#d6a02a; --err:#ff6a5f;
+  --g-workloads:#5c9dff; --g-config:#ff9b4a; --g-network:#4cc76e; --g-storage:#c89a6e; --g-access:#cc8cf0; --g-cluster:#9aa7b6; --g-custom:#4dd0b4;
+  color-scheme:dark;
+}
+:root[data-theme="light"]{color-scheme:light}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--ui);font-size:14px;line-height:1.5;
+  padding-block:28px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1312px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+h1{font-size:22px;line-height:1.25;margin:0;font-weight:650;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:15px;margin:0 0 10px;font-weight:650}
+p{margin:0;max-width:72ch;color:var(--muted)}
+.head{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.head>div{min-width:0;display:flex;flex-direction:column;gap:6px}
+.btn{font:inherit;font-size:13px;height:30px;padding:0 12px;border-radius:6px;border:1px solid var(--line2);background:var(--chrome);color:var(--fg);cursor:pointer}
+.btn:hover{background:var(--hover)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px 28px;margin:0;padding:0;list-style:none}
+.rules li{min-width:0;border-top:1px solid var(--line);padding-top:10px}
+.rules b{display:block;font-weight:650;margin-bottom:2px}
+.rules span{color:var(--muted);font-size:13px}
+.scroll{overflow-x:auto;border:1px solid var(--line2);border-radius:8px}
+.note{font-size:12.5px;color:var(--faint)}
+table.doc{border-collapse:collapse;width:100%;font-size:13px;min-width:640px}
+table.doc th,table.doc td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1px solid var(--line)}
+table.doc th{font-weight:600;color:var(--muted);font-size:12px}
+table.doc td:first-child{width:44%}
+.tablebox{overflow-x:auto}
+code,.m{font-family:var(--mono);font-size:.92em}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:6px;border:1px solid var(--line2)}
+
+/* ============ APP FRAME (the proposed k8x look) ============ */
+.app{width:1280px;height:720px;display:grid;grid-template-rows:40px 1fr 24px;background:var(--bg);color:var(--fg);
+  font-size:13px;line-height:1.45;user-select:none}
+.app svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ib{width:28px;height:28px;display:grid;place-items:center;border:0;border-radius:5px;background:transparent;color:var(--muted);cursor:pointer;padding:0}
+.ib:hover{background:var(--hover);color:var(--fg)}
+
+/* top bar: one cluster switcher, one namespace picker, one search */
+.top{display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;background:var(--chrome);border-bottom:1px solid var(--line)}
+.logo{font-weight:700;letter-spacing:-.02em;font-size:14px;margin-right:6px}
+.logo i{font-style:normal;color:var(--accent)}
+.pick{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit;cursor:pointer;max-width:260px}
+.pick:hover{border-color:var(--line2)}
+.pick .k{color:var(--faint)}
+.pick .v{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick .ver{color:var(--faint);font-family:var(--mono);font-size:11.5px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.cmd{margin:0 auto;width:340px;height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--faint);font:inherit;cursor:pointer}
+.cmd span{flex:1;text-align:left}
+kbd{font-family:var(--ui);font-size:11px;color:var(--faint);border:1px solid var(--line2);border-radius:4px;padding:0 5px;line-height:16px}
+
+.body{display:grid;grid-template-columns:212px 1fr auto;min-height:0}
+
+/* sidebar */
+.side{background:var(--chrome);border-right:1px solid var(--line);padding:8px 6px;overflow:auto;display:flex;flex-direction:column;gap:1px}
+.grp{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:5px;color:var(--fg);font-weight:600;cursor:pointer}
+.grp:hover{background:var(--hover)}
+.grp svg{color:var(--faint);width:14px;height:14px}
+.grp .gi{width:8px;height:8px;border-radius:2px;flex:none}
+.kids{display:flex;flex-direction:column;gap:1px;margin:0 0 4px 14px;padding-left:9px;border-left:1px solid var(--line)}
+.kid{display:flex;align-items:center;justify-content:space-between;height:26px;padding:0 8px;border-radius:5px;color:var(--muted);cursor:pointer}
+.kid:hover{background:var(--hover);color:var(--fg)}
+.kid.on{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--fg);font-weight:600}
+.kid small{font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums;font-weight:400}
+
+/* main */
+.main{min-width:0;display:grid;grid-template-rows:33px auto 1fr;min-height:0}
+.tabs{display:flex;align-items:stretch;background:var(--chrome);border-bottom:1px solid var(--line)}
+.tab{display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;border-right:1px solid var(--line);color:var(--muted);cursor:pointer;white-space:nowrap}
+.tab.on{background:var(--bg);color:var(--fg);box-shadow:inset 0 -2px 0 var(--accent)}
+.tab .gi{width:8px;height:8px;border-radius:2px}
+.tab .ns{color:var(--faint)}
+.tab .ib{width:20px;height:20px}
+.tab .ib svg{width:12px;height:12px}
+.vh{padding:12px 16px 10px;display:flex;flex-direction:column;gap:10px}
+.vh .r1{display:flex;align-items:center;gap:12px}
+.vh h3{margin:0;font-size:16px;font-weight:650;letter-spacing:-.01em}
+.vh .cnt{color:var(--faint);font-variant-numeric:tabular-nums}
+.live{display:flex;align-items:center;gap:6px;color:var(--faint);font-size:12px}
+.sp{flex:1}
+.filter{height:28px;width:240px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--faint)}
+.filter input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--fg);font:inherit;font-size:13px;user-select:text}
+.filter:focus-within{border-color:var(--accent)}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.chip{height:24px;display:flex;align-items:center;gap:6px;padding:0 9px;border-radius:12px;border:1px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
+.chip:hover{background:var(--hover)}
+.chip.on{background:var(--raised);color:var(--fg);border-color:var(--line2);font-weight:600}
+.chip small{font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums;font-weight:400}
+
+.tw{overflow:auto;min-height:0;border-top:1px solid var(--line)}
+table.t{border-collapse:collapse;width:100%;table-layout:fixed;font:inherit;font-variant-numeric:tabular-nums}
+.t th{position:sticky;top:0;background:var(--bg);height:28px;text-align:left;font-weight:500;font-size:11.5px;color:var(--faint);padding:0 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.t td{height:30px;padding:0 8px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.t th:first-child,.t td:first-child{padding-left:16px}
+.t .n{text-align:right}
+.t td.name{font-family:var(--mono);font-size:12px;color:var(--fg);user-select:text}
+.t td.node{font-family:var(--mono);font-size:11.5px}
+.t tr{cursor:default}
+.t tbody tr:hover td{background:var(--chrome)}
+.t tbody tr.sel td{background:color-mix(in srgb,var(--accent) 13%,transparent)}
+.t tbody tr.sel td:first-child{box-shadow:inset 2px 0 0 var(--accent)}
+.st{display:inline-flex;align-items:center;gap:7px}
+.st i{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.st.warn{color:var(--warn)} .st.warn i{background:var(--warn)}
+.st.err{color:var(--err);font-weight:600} .st.err i{background:var(--err)}
+.st.done i{background:transparent;border:1.5px solid var(--faint)}
+.bad{color:var(--err);font-weight:600}
+.nil{color:var(--faint);opacity:.6}
+.t input[type=checkbox]{width:14px;height:14px;margin:0;vertical-align:-2px;accent-color:var(--accent)}
+.t .act{padding:0 4px}
+.t .act .ib{width:24px;height:24px;visibility:hidden}
+.t tr:hover .act .ib,.t tr.sel .act .ib{visibility:visible}
+.app.insp .t .c-node{display:none}
+.empty{padding:40px 16px;color:var(--faint);text-align:center}
+
+/* inspector */
+.ins{width:396px;border-left:1px solid var(--line);background:var(--bg);display:none;grid-template-rows:auto auto 1fr;min-height:0}
+.app.insp .ins{display:grid}
+.ih{padding:12px 14px 12px 16px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line)}
+.ih .eyebrow{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--faint)}
+.ih .eyebrow .sp{flex:1}
+.ih .nm{font-family:var(--mono);font-size:13px;font-weight:600;line-height:1.4;overflow-wrap:anywhere;user-select:text}
+.ih .acts{display:flex;gap:6px;align-items:center}
+.ab{height:26px;display:flex;align-items:center;gap:6px;padding:0 9px;border-radius:5px;border:1px solid var(--line2);background:var(--chrome);color:var(--fg);font:inherit;font-size:12px;cursor:pointer}
+.ab:hover{background:var(--hover)}
+.ab svg{width:14px;height:14px}
+.itabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--line)}
+.itab{height:32px;padding:0 8px;display:flex;align-items:center;color:var(--muted);cursor:pointer;font-size:12.5px}
+.itab.on{color:var(--fg);font-weight:600;box-shadow:inset 0 -2px 0 var(--accent)}
+.ib2{overflow:auto;min-height:0;padding:4px 16px 16px;user-select:text}
+.sec{padding:12px 0;border-bottom:1px solid var(--line)}
+.sec:last-child{border-bottom:0}
+.sec h4{margin:0 0 8px;font-size:11.5px;font-weight:600;color:var(--faint);display:flex;justify-content:space-between}
+dl{margin:0;display:grid;grid-template-columns:92px 1fr;gap:5px 12px}
+dt{color:var(--faint)}
+dd{margin:0;min-width:0;overflow-wrap:anywhere}
+dd.m{font-size:12px}
+.ct{display:flex;flex-direction:column;gap:8px}
+.ct+.ct{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.ct .cn{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12.5px;font-weight:600}
+.ct .cn .sp{flex:1}
+.res{display:grid;grid-template-columns:92px 1fr 1fr;gap:4px 12px}
+.res .h{color:var(--faint);font-size:11.5px}
+.res .m{font-size:12px}
+
+/* status bar */
+.sb{display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--chrome);border-top:1px solid var(--line);font-size:11.5px;color:var(--faint)}
+.sb .c{display:flex;align-items:center;gap:6px;color:var(--muted)}
+.sb .demo{color:var(--warn)}
+@media (prefers-reduced-motion:no-preference){.ib,.kid,.grp,.chip,.ab{transition:background-color .12s,color .12s}}
+</style>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+  <symbol id="i-right" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2L13.5 13.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-term" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M4.5 6.5L6.5 8l-2 1.5M8.5 10h3"/></symbol>
+  <symbol id="i-logs" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v2.5h-2.5"/></symbol>
+  <symbol id="i-cols" viewBox="0 0 16 16"><rect x="2" y="2.75" width="12" height="10.5" rx="1.5"/><path d="M6 2.75v10.5M10 2.75v10.5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><path d="M2.5 5h6M11.5 5h2M2.5 11h2M7.5 11h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/></symbol>
+  <symbol id="i-win" viewBox="0 0 16 16"><rect x="2" y="2.75" width="12" height="10.5" rx="1.5"/><path d="M8 5.5v5M5.5 8h5"/></symbol>
+</svg>
+
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>k8x: hướng thiết kế mới (bản nháp v1)</h1>
+      <p>Mockup bấm được, dữ liệu giả nhưng có hình dạng của cluster thật: tên pod rất dài, tên node dài, nhiều trạng thái lỗi. Bấm một dòng để mở Inspector, thử lọc theo trạng thái và đổi theme.</p>
+    </div>
+    <button class="btn" id="themeBtn" type="button">Đổi theme sáng / tối</button>
+  </div>
+
+  <ul class="rules">
+    <li><b>Màu chỉ dùng cho bất thường</b><span>Pod khỏe hiển thị chữ trung tính với chấm xanh nhỏ. Chỉ lỗi và cảnh báo mới có màu chữ, nên mắt tìm thấy sự cố ngay.</span></li>
+    <li><b>Mỗi thông tin xuất hiện một lần</b><span>Tên cluster hiện ở một chỗ thay vì bốn. Bỏ breadcrumb lặp, bỏ dòng "Pods · namespace: default".</span></li>
+    <li><b>Một lưới căn lề duy nhất</b><span>Tiêu đề cột và ô dùng chung lề 8px, số căn phải, hàng cao 30px, mọi nút biểu tượng 28px.</span></li>
+    <li><b>Viền ít, bề mặt phân tầng</b><span>Nút biểu tượng không viền, hành động của dòng chỉ hiện khi rê chuột. Khung viền dành cho ô nhập và nút có chữ.</span></li>
+    <li><b>Mono nhẹ, đúng chỗ</b><span>Tên resource dùng mono nét thường 12px thay cho mono đậm. Nhãn và trạng thái dùng font giao diện.</span></li>
+  </ul>
+
+  <div>
+    <div class="scroll">
+      <div class="app insp" id="app">
+        <div class="top">
+          <span class="logo">k8<i>x</i></span>
+          <button class="pick" type="button" title="Đổi cluster"><span class="dot"></span><span class="v">shop-prod-eu</span><span class="ver">v1.33.12</span><svg><use href="#i-chev"/></svg></button>
+          <button class="pick" type="button" title="Đổi namespace"><span class="k">Namespace</span><span class="v">All</span><svg><use href="#i-chev"/></svg></button>
+          <button class="cmd" type="button"><svg><use href="#i-search"/></svg><span>Tìm resource hoặc lệnh</span><kbd>Ctrl K</kbd></button>
+          <button class="ib" type="button" title="New window (Ctrl+Shift+N)" aria-label="New window"><svg><use href="#i-win"/></svg></button>
+          <button class="ib" type="button" title="New terminal (Ctrl+`)" aria-label="New terminal"><svg><use href="#i-term"/></svg></button>
+          <button class="ib" type="button" title="Settings (Ctrl+,)" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
+        </div>
+
+        <div class="body">
+          <nav class="side" aria-label="Resources">
+            <div class="grp"><svg><use href="#i-right"/></svg><span class="gi" style="background:var(--g-cluster)"></span>Cluster</div>
+            <div class="grp"><svg><use href="#i-chev"/></svg><span class="gi" style="background:var(--g-workloads)"></span>Workloads</div>
+            <div class="kids">
+              <div class="kid on">Pods <small>14</small></div>
+              <div class="kid">Deployments <small>9</small></div>
+              <div class="kid">DaemonSets <small>3</small></div>
+              <div class="kid">StatefulSets <small>2</small></div>
+              <div class="kid">Jobs <small>4</small></div>
+              <div class="kid">CronJobs <small>1</small></div>
+            </div>
+            <div class="grp"><svg><use href="#i-right"/></svg><span class="gi" style="background:var(--g-config)"></span>Config</div>
+            <div class="grp"><svg><use href="#i-right"/></svg><span class="gi" style="background:var(--g-network)"></span>Network</div>
+            <div class="grp"><svg><use href="#i-right"/></svg><span class="gi" style="background:var(--g-storage)"></span>Storage</div>
+            <div class="grp"><svg><use href="#i-right"/></svg><span class="gi" style="background:var(--g-access)"></span>Access Control</div>
+            <div class="grp"><svg><use href="#i-right"/></svg><span class="gi" style="background:var(--g-custom)"></span>Custom Resources</div>
+            <div class="grp"><svg><use href="#i-right"/></svg><span class="gi" style="background:var(--g-custom)"></span>Helm releases</div>
+          </nav>
+
+          <section class="main">
+            <div class="tabs" role="tablist">
+              <div class="tab on" role="tab" aria-selected="true"><span class="gi" style="background:var(--g-workloads)"></span>Pods <span class="ns">all namespaces</span><button class="ib" type="button" aria-label="Close tab"><svg><use href="#i-x"/></svg></button></div>
+              <div class="tab" role="tab" aria-selected="false"><span class="gi" style="background:var(--g-network)"></span>Services <span class="ns">checkout</span></div>
+            </div>
+            <div class="vh">
+              <div class="r1">
+                <h3>Pods</h3><span class="cnt" id="cnt"></span>
+                <span class="live"><span class="dot"></span>Live</span>
+                <span class="sp"></span>
+                <label class="filter"><svg><use href="#i-search"/></svg><input id="q" type="text" placeholder="Lọc theo tên" aria-label="Lọc theo tên"><kbd>/</kbd></label>
+                <button class="ib" type="button" title="Columns" aria-label="Columns"><svg><use href="#i-cols"/></svg></button>
+                <button class="ib" type="button" title="Refresh" aria-label="Refresh"><svg><use href="#i-refresh"/></svg></button>
+              </div>
+              <div class="seg" id="seg" role="group" aria-label="Lọc theo trạng thái"></div>
+            </div>
+            <div class="tw">
+              <table class="t">
+                <colgroup><col style="width:34px"><col><col style="width:148px"><col style="width:50px"><col style="width:62px"><col style="width:54px"><col class="c-node" style="width:64px"><col class="c-node" style="width:190px"><col style="width:44px"><col style="width:32px"></colgroup>
+                <thead><tr><th><input type="checkbox" id="all" aria-label="Chọn tất cả"></th><th>Name</th><th>Status</th><th class="n">Ready</th><th class="n">Restarts</th><th class="n">CPU</th><th class="n c-node">Memory</th><th class="c-node">Node</th><th class="n">Age</th><th></th></tr></thead>
+                <tbody id="rows"></tbody>
+              </table>
+              <div class="empty" id="empty" hidden>Không có pod nào khớp bộ lọc. Xóa bộ lọc để xem lại tất cả.</div>
+            </div>
+          </section>
+
+          <aside class="ins" aria-label="Inspector">
+            <div class="ih">
+              <div class="eyebrow"><span>Pod</span><span>·</span><span id="i-ns"></span><span class="sp"></span><span id="i-st"></span>
+                <button class="ib" id="closeIns" type="button" aria-label="Đóng Inspector" title="Đóng"><svg><use href="#i-x"/></svg></button></div>
+              <div class="nm" id="i-name"></div>
+              <div class="acts">
+                <button class="ab" type="button"><svg><use href="#i-logs"/></svg>Logs</button>
+                <button class="ab" type="button"><svg><use href="#i-term"/></svg>Shell</button>
+                <button class="ab" type="button"><svg><use href="#i-edit"/></svg>Edit YAML</button>
+                <span class="sp" style="flex:1"></span>
+                <button class="ib" type="button" aria-label="More actions" title="More actions"><svg><use href="#i-more"/></svg></button>
+              </div>
+            </div>
+            <div class="itabs" role="tablist"><div class="itab on">Overview</div><div class="itab">Topology</div><div class="itab">YAML</div><div class="itab">Events</div><div class="itab">Related</div></div>
+            <div class="ib2" id="i-body"></div>
+          </aside>
+        </div>
+
+        <div class="sb"><span class="c"><span class="dot"></span>shop-prod-eu connected</span><span class="demo">Demo data, thay đổi chỉ là mô phỏng</span><span style="flex:1"></span><span>k8x 0.1.0</span></div>
+      </div>
+    </div>
+    <p class="note" style="margin-top:8px">Khung ứng dụng cố định 1280×720. Trên màn hình hẹp, cuộn ngang trong khung.</p>
+  </div>
+
+  <div>
+    <h2>Lỗi thấy ở bản đang cài và cách mockup xử lý</h2>
+    <div class="tablebox">
+    <table class="doc">
+      <thead><tr><th>Hiện tại</th><th>Trong mockup</th></tr></thead>
+      <tbody>
+        <tr><td>Tiêu đề cột lệch 4px so với ô (Name, Node, IP); "Status" không thẳng với chấm trạng thái.</td><td>Tiêu đề và ô dùng chung một lề. Bảng <code>table-layout: fixed</code> với độ rộng cột khai báo.</td></tr>
+        <tr><td>Ô lọc và các chip trạng thái trôi ra giữa/phải, rớt xuống dòng khi mở Inspector. Dòng "Select rows for bulk actions" nằm lơ lửng.</td><td>Một dòng tiêu đề (tên, số lượng, Live, ô lọc, nút). Chip trạng thái nằm dòng hai, căn trái. Thanh bulk chỉ hiện khi có dòng được chọn.</td></tr>
+        <tr><td>Tên cluster lặp 4 lần ở thanh trên, có <code>&lt;select&gt;</code> mặc định của trình duyệt, ba kiểu chip khác nhau.</td><td>Một nút chọn cluster (kèm trạng thái kết nối, phiên bản), một nút namespace, một ô tìm lệnh.</td></tr>
+        <tr><td>Mọi dòng đều có chữ trạng thái màu đậm; dòng lỗi còn tô nền đỏ. Màn hình toàn màu nên không biết nhìn vào đâu.</td><td>Chỉ trạng thái bất thường có màu. Restarts khác 0 mới tô đỏ. Không tô nền dòng.</td></tr>
+        <tr><td>Tên pod mono đậm, nặng hơn cả tiêu đề trang.</td><td>Mono nét thường 12px. Tiêu đề trang 16px đậm là phần tử nặng nhất.</td></tr>
+        <tr><td>Inspector: tên bị cắt còn "checkout-api-6…" vì 6 nút biểu tượng chiếm chỗ; thời gian dạng ISO thô; nhãn và giá trị không thẳng cột; mỗi container là một thẻ có viền.</td><td>Tên hiện đủ, được phép xuống dòng. Ba hành động chính có chữ, phần còn lại vào menu. Dữ liệu trình bày theo lưới nhãn/giá trị. Thời gian tương đối. Container ngăn bằng đường kẻ.</td></tr>
+        <tr><td>Tab hai dòng, chữ nhãn 10px in nghiêng. Sidebar dùng chấm tròn cho mục con, "Helm releases" thụt lề khác các nhóm còn lại.</td><td>Tab một dòng 32px có ô màu của nhóm. Mục con dùng đường dẫn thụt lề và số đếm; mọi nhóm cùng một lề.</td></tr>
+        <tr><td>Mọi nút biểu tượng đều có khung viền; mỗi dòng luôn hiện 2 nút.</td><td>Nút biểu tượng không viền, có nền khi rê chuột. Nút của dòng hiện khi rê hoặc khi dòng được chọn (vẫn tới được bằng bàn phím).</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div>
+    <h2>Token thay đổi (theme tối)</h2>
+    <div class="tablebox">
+    <table class="doc">
+      <thead><tr><th>Token</th><th>Hiện tại → đề xuất</th></tr></thead>
+      <tbody>
+        <tr><td><code>--color-bg</code> / <code>bg2</code> / <code>panel</code></td><td class="m"><span class="sw" style="background:#0d1015"></span>#0d1015 → <span class="sw" style="background:#0f1114"></span>#0f1114 · <span class="sw" style="background:#12161d"></span>#12161d → <span class="sw" style="background:#14171b"></span>#14171b · <span class="sw" style="background:#161b23"></span>#161b23 → <span class="sw" style="background:#1a1e23"></span>#1a1e23</td></tr>
+        <tr><td><code>--color-border</code></td><td class="m"><span class="sw" style="background:#252c38"></span>#252c38 → <span class="sw" style="background:#22272e"></span>#22272e (mảnh hơn, bớt ám xanh)</td></tr>
+        <tr><td><code>--color-muted</code> / <code>faint</code></td><td class="m"><span class="sw" style="background:#8b93a3"></span>#8b93a3 → <span class="sw" style="background:#a0a8b3"></span>#a0a8b3 · <span class="sw" style="background:#808898"></span>#808898 → <span class="sw" style="background:#858d99"></span>#858d99</td></tr>
+        <tr><td>Font giao diện</td><td>Thêm <code>"Segoe UI Variable Text"</code> lên đầu danh sách (có sẵn trên Windows 11, không thêm dependency).</td></tr>
+        <tr><td>Kích thước</td><td>Hàng bảng 30px, tiêu đề cột 28px, nút biểu tượng 28px, thanh trên 40px, tab 32px, thanh trạng thái 24px.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="note" style="margin-top:8px">Giá trị màu sẽ được kiểm lại bằng bộ test tương phản AA sẵn có trước khi vào code. Theme sáng giữ gần như nguyên, chỉ đổi cách dùng.</p>
+  </div>
+</div>
+
+<script>
+(function(){
+  var N=['ip-10-0-42-117.eu-central-1.compute.internal','ip-10-0-58-203.eu-central-1.compute.internal','ip-10-0-71-9.eu-central-1.compute.internal'];
+  var P=[
+   ['checkout','checkout-api-6b8d7f5c9-q8f2j','Running','2/2',0,'41m','212Mi',0,'3d'],
+   ['checkout','checkout-api-7d9f8b6c4-x2k9p','CrashLoopBackOff','0/2',7,null,null,1,'14m'],
+   ['checkout','checkout-canary-88f9d-2p4k7','Pending','0/1',0,null,null,null,'6m'],
+   ['payments','payments-reconciliation-worker-eu-central-7c9d8f6b54-x2k9p','Running','1/1',0,'118m','640Mi',2,'9d'],
+   ['payments','payments-6c7d8f9b-r9t2w','ImagePullBackOff','1/2',5,'3m','48Mi',1,'28m'],
+   ['payments','payments-6c7d8f9b-xk2l4','ContainerCreating','0/2',0,null,null,2,'45s'],
+   ['catalog','cart-svc-5d4f6c88-j7n3m','Running','1/1',0,'12m','96Mi',0,'2d'],
+   ['catalog','cart-svc-77aa91c-z5w8e','Running','1/1',1,'9m','101Mi',2,'4h'],
+   ['catalog','search-indexer-9912-p2k9x','Evicted','0/1',0,null,null,2,'1h'],
+   ['data','db-migrate-28841120-s4d7f','Completed','0/1',0,null,null,1,'52m'],
+   ['observability','otel-collector-agent-daemonset-gateway-k8sattributes-5xw7q','Running','1/1',0,'64m','388Mi',0,'21d'],
+   ['observability','prometheus-kube-state-metrics-58c9d7f6b8-m4t2z','Running','1/1',0,'7m','72Mi',1,'21d'],
+   ['ingress','ingress-nginx-controller-6f9c8d7b5-hh2vq','Running','1/1',2,'33m','164Mi',0,'12d'],
+   ['kube-system','coredns-7db6d8ff4d-9xk2c','Running','1/1',0,'4m','31Mi',1,'34d']
+  ];
+  var G={Running:'run',Completed:'done',Pending:'warn',ContainerCreating:'warn',CrashLoopBackOff:'err',ImagePullBackOff:'err',Evicted:'err'};
+  var F=[['all','Tất cả'],['run','Running'],['warn','Pending'],['err','Failing'],['done','Completed']];
+  var f='all',q='',sel=1;
+  var $=function(id){return document.getElementById(id)};
+  function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+  function st(s){var g=G[s];return '<span class="st '+(g==='run'?'':g)+'"><i></i>'+esc(s)+'</span>'}
+  function nil(v){return v==null?'<span class="nil">–</span>':esc(v)}
+  function seg(){
+    $('seg').innerHTML=F.map(function(x){var c=x[0]==='all'?P.length:P.filter(function(p){return G[p[2]]===x[0]}).length;
+      return '<button type="button" class="chip'+(f===x[0]?' on':'')+'" data-f="'+x[0]+'" aria-pressed="'+(f===x[0])+'">'+x[1]+' <small>'+c+'</small></button>'}).join('');
+  }
+  function rows(){
+    var out='',n=0;
+    P.forEach(function(p,i){
+      if(f!=='all'&&G[p[2]]!==f)return;
+      if(q&&p[1].indexOf(q)<0)return; n++;
+      out+='<tr data-i="'+i+'" class="'+(i===sel?'sel':'')+'"><td><input type="checkbox" aria-label="Chọn '+esc(p[1])+'"></td>'+
+        '<td class="name" title="'+esc(p[1])+'">'+esc(p[1])+'</td><td>'+st(p[2])+'</td>'+
+        '<td class="n">'+p[3]+'</td><td class="n'+(p[4]>2?' bad':'')+'">'+p[4]+'</td>'+
+        '<td class="n">'+nil(p[5])+'</td><td class="n c-node">'+nil(p[6])+'</td>'+
+        '<td class="node c-node" title="'+(p[7]==null?'':N[p[7]])+'">'+(p[7]==null?'<span class="nil">–</span>':N[p[7]])+'</td>'+
+        '<td class="n">'+p[8]+'</td><td class="act"><button class="ib" type="button" aria-label="Hành động cho '+esc(p[1])+'"><svg><use href="#i-more"/></svg></button></td></tr>';
+    });
+    $('rows').innerHTML=out; $('empty').hidden=n>0;
+    $('cnt').textContent=n===P.length?String(P.length):n+' / '+P.length;
+  }
+  function insp(){
+    var open=sel!=null; $('app').classList.toggle('insp',open); if(!open)return;
+    var p=P[sel],app=p[1].split('-')[0],ok=G[p[2]]==='run';
+    $('i-ns').textContent=p[0]; $('i-st').innerHTML=st(p[2]); $('i-name').textContent=p[1];
+    var two=p[3].split('/')[1]==='2';
+    function ct(name,img,cpu,mem,lim){return '<div class="ct"><div class="cn">'+name+'<span class="sp"></span>'+
+      '<button class="ib" type="button" aria-label="Logs '+name+'" title="Logs"><svg><use href="#i-logs"/></svg></button>'+
+      '<button class="ib" type="button" aria-label="Shell '+name+'" title="Shell"><svg><use href="#i-term"/></svg></button></div>'+
+      '<dl><dt>Image</dt><dd class="m">'+img+'</dd><dt>State</dt><dd>'+(ok?'Running, started '+p[8]+' ago':esc(p[2]))+'</dd><dt>Ports</dt><dd class="m">http 8080/TCP</dd></dl>'+
+      '<div class="res"><span></span><span class="h">CPU</span><span class="h">Memory</span>'+
+      '<span style="color:var(--faint)">Requests</span><span class="m">'+cpu+'</span><span class="m">'+mem+'</span>'+
+      '<span style="color:var(--faint)">Limits</span><span class="m">'+(lim?'500m':'<span class="nil">–</span>')+'</span><span class="m">'+(lim?'256Mi':'<span class="nil">–</span>')+'</span></div></div>'}
+    $('i-body').innerHTML=
+      '<div class="sec"><dl><dt>Ready</dt><dd>'+p[3]+'</dd><dt>Restarts</dt><dd'+(p[4]>2?' class="bad"':'')+'>'+p[4]+'</dd>'+
+      '<dt>Node</dt><dd class="m">'+(p[7]==null?'<span class="nil">not scheduled</span>':N[p[7]])+'</dd>'+
+      '<dt>Pod IP</dt><dd class="m">'+(ok?'10.244.3.'+(18+sel):'<span class="nil">–</span>')+'</dd><dt>QoS</dt><dd>Burstable</dd><dt>Age</dt><dd>'+p[8]+'</dd></dl></div>'+
+      '<div class="sec"><h4><span>Containers</span><span>'+(two?2:1)+'</span></h4>'+ct(app,'registry.example.com/shop/'+app+':2.14.1','100m','128Mi',true)+
+      (two?ct('istio-proxy','registry.example.com/mesh/proxyv2:1.22.0','10m','40Mi',false):'')+'</div>'+
+      '<div class="sec"><h4><span>Labels</span><span>3</span></h4><dl><dt>app</dt><dd class="m">'+app+'</dd><dt>tier</dt><dd class="m">backend</dd><dt>version</dt><dd class="m">2.14.1</dd></dl></div>';
+  }
+  function all(){seg();rows();insp()}
+  $('seg').addEventListener('click',function(e){var b=e.target.closest('[data-f]');if(b){f=b.dataset.f;seg();rows()}});
+  $('q').addEventListener('input',function(e){q=e.target.value.trim();rows()});
+  $('rows').addEventListener('click',function(e){if(e.target.closest('input,button'))return;var r=e.target.closest('tr');if(r){sel=+r.dataset.i;rows();insp()}});
+  $('closeIns').addEventListener('click',function(){sel=null;rows();insp()});
+  $('themeBtn').addEventListener('click',function(){
+    var r=document.documentElement,cur=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+    r.dataset.theme=cur==='dark'?'light':'dark';
+  });
+  all();
+})();
+</script>
+
+</body>
+</html>
