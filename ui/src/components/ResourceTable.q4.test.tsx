@@ -4,7 +4,7 @@
  *   never `w-full`): a two-column Namespaces table no longer stretches Name to 605px and a wide table scrolls
  *   inside its own wrapper instead of being clipped by an ancestor;
  * - Name comes before Namespace (Pods already does); the Namespace cell never wraps (PVC namespace);
- * - one body-row height token shared with Pods (`h-8`);
+ * - one body-row height with Pods (guard: both set 30px inline; the Pods action-cell padding is in PodsTable.q4);
  * - an unavailable metric renders the empty glyph, the reason lives in the title (no parenthesised sentence).
  * Harness = ResourceTable.refresh.test.tsx. Planner-owned, READ-ONLY for implementers.
  */
@@ -74,9 +74,9 @@ describe("ResourceTable — sizing (defects 4, 5)", () => {
     expect(tokens(table)).not.toContain("w-full");
   });
 
-  it("every body row has the shared row-height token h-8", async () => {
+  it("guard: rows keep the same 30px inline height as the compact Pods rows", async () => {
     await mount();
-    for (const r of screen.getAllByTestId("resource-row")) expect(tokens(r), r.textContent ?? "").toContain("h-8");
+    for (const r of screen.getAllByTestId("resource-row")) expect((r as HTMLElement).style.height).toBe("30px");
   });
 });
 
