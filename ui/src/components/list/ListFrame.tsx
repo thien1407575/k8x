@@ -52,7 +52,7 @@ export function BulkSlot({ children }: { children?: ReactNode }) {
   const empty = children === undefined || children === null || children === false;
   return (
     <div data-testid="bulk-slot" className="flex min-h-8 flex-col justify-center">
-      {empty ? <span className="text-xs text-faint">Select rows for bulk actions</span> : children}
+      {empty ? <span className="sr-only">Select rows for bulk actions</span> : children}
     </div>
   );
 }
