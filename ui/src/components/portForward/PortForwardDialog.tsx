@@ -239,7 +239,7 @@ export default function PortForwardDialog({
       onKeyDown={onKeyDown}
       className="max-h-[70vh] w-80 overflow-y-auto rounded border border-border bg-panel p-3 text-xs shadow-lg"
     >
-      <h2 className="mono truncate text-sm font-semibold text-fg" title={pod}>
+      <h2 className="mono truncate text-sm text-fg" title={pod}>
         Port forward {pod}
       </h2>
       <p className="mono truncate text-muted" title={namespace}>

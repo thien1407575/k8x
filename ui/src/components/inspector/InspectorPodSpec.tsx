@@ -222,7 +222,7 @@ function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: In
           .filter((c) => c.mounts.length > 0 || c.liveness !== null || c.readiness !== null || c.startup !== null)
           .map((c) => (
             <div key={c.name} data-testid={`inspector-podspec-container-${c.name}`} className="mt-1.5">
-              <div className="mono font-medium">
+              <div className="mono">
                 {displayText(c.name)}
                 {c.kind === "init" ? " (init)" : c.kind === "ephemeral" ? " (ephemeral)" : ""}
               </div>

@@ -590,8 +590,10 @@ export function RowMenuButton({
         aria-expanded={open}
         aria-label={`Actions for ${target.name}`}
         onClick={() => setOpen((o) => !o)}
-        className={`inline-flex min-h-hit min-w-hit items-center justify-center rounded border border-border text-muted outline-none hover:text-fg focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent${
-          config.hover === "hover" && !open ? " opacity-60 group-hover:opacity-100" : ""
+        className={`inline-flex min-h-hit min-w-hit items-center justify-center rounded text-muted outline-none hover:bg-panel hover:text-fg focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent${
+          config.hover === "hover" && !open
+            ? " opacity-60 group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100"
+            : ""
         }`}
       >
         <Icon name="more" />

@@ -295,7 +295,8 @@ const ROW_SIZE = 30;
 
 /** CS-35 (35-2): tone → text colour class + icon. Never colour alone (P1). */
 const TONE_VIEW: Record<Tone, { cls: string; icon: "check" | "warning" | "error" | "info" | "status-dot" }> = {
-  ok: { cls: "text-ok", icon: "check" },
+  // q3-2 (principle 1): healthy is neutral; icon + text stay (never colour alone).
+  ok: { cls: "", icon: "check" },
   warn: { cls: "text-warn", icon: "warning" },
   err: { cls: "text-err", icon: "error" },
   info: { cls: "text-info", icon: "info" },

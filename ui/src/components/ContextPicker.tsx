@@ -46,7 +46,7 @@ export default function ContextPicker({ contexts, value, onChange, safeContexts,
         data-testid="context-picker"
         aria-label="Kubernetes context"
         aria-describedby={anyBlocked ? noteId : undefined}
-        className="rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none focus:border-accent"
+        className="min-h-hit rounded px-2 py-1 text-xs text-fg outline-none hover:bg-panel focus-visible:ring-2 focus-visible:ring-accent"
         value={value}
         onChange={(event) => {
           const name = event.target.value;
