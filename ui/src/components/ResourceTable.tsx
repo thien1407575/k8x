@@ -192,7 +192,7 @@ import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
 import { defaultColumnIndices, eventsDefaultSort, type UsageBar } from "../lib/table/extras";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import ListFrame from "./list/ListFrame";
-import { displayCell } from "../lib/table/emptyGlyph";
+import { displayCell, EMPTY_GLYPH } from "../lib/table/emptyGlyph";
 import { filterPlaceholder, kindTitle } from "../lib/nav/kindTitle";
 import { ROW_HINT_MS } from "./PodsTable";
 
@@ -1232,7 +1232,8 @@ export default function ResourceTable({
                           </span>
                         ) : bar !== null ? (
                           <span title={bar.reason}>
-                            {bar.label} <span className="text-faint">({bar.reason})</span>
+                            <span aria-hidden="true">{EMPTY_GLYPH}</span>
+                            <span className="sr-only">{`${bar.label}: ${bar.reason}`}</span>
                           </span>
                         ) : (
                           cell.text
