@@ -134,7 +134,7 @@
  * the body; it disappears when the token is applied (e.g. after Load more
  * / Refresh brings the row) or `select` changes. The name renders as text.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { discoverResources, listResourceTable } from "../lib/api";
 import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableColumn, TableRow } from "../lib/api";
@@ -192,7 +192,7 @@ import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
 import { defaultColumnIndices, eventsDefaultSort, type UsageBar } from "../lib/table/extras";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import ListFrame from "./list/ListFrame";
-import { displayCell } from "../lib/table/emptyGlyph";
+import { displayCell, EMPTY_GLYPH } from "../lib/table/emptyGlyph";
 import { filterPlaceholder, kindTitle } from "../lib/nav/kindTitle";
 import { ROW_HINT_MS } from "./PodsTable";
 
@@ -1073,6 +1073,25 @@ export default function ResourceTable({
     const padTop = first ? first.start : 0;
     const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
     const showNs = showNamespaceColumn(table);
+    // Namespace sits right after Name (first column when the kind has no Name column).
+    const nsAfter = shownCols.find((i) => table.columns[i].name === "Name") ?? -1;
+    const nsHeader = (
+      <th scope="col" className="px-2 py-1.5 font-medium" aria-sort={ariaSortOf(headerSort, -1)}>
+        <button
+          type="button"
+          data-testid="resource-colsort-namespace"
+          onClick={() => onHeaderSortClick(-1, "text")}
+          className="hover:text-accent"
+        >
+          Namespace
+        </button>
+      </th>
+    );
+    const nsCell = (row: TableRow) => (
+      <td className="whitespace-nowrap px-2 py-1 text-muted" title={row.namespace ?? undefined}>
+        {row.namespace ?? ""}
+      </td>
+    );
     body = (
       <div
         data-testid="resource-scroll"
@@ -1082,10 +1101,10 @@ export default function ResourceTable({
         aria-label={target.resource}
         aria-activedescendant={selectedRow !== undefined ? rowDomId("resource-row", stableRowKey(selectedRow)) : undefined}
         onKeyDown={onGridKeyDown}
-        className="resource-grid min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        className="resource-grid min-h-0 min-w-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
         style={{ height: viewportHeight }}
       >
-        <table aria-rowcount={displayed.length + 1} className="w-full border-collapse text-xs">
+        <table aria-rowcount={displayed.length + 1} className="w-max border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
               {bulkOn && (
@@ -1093,35 +1112,26 @@ export default function ResourceTable({
                   <BulkHeaderCheckbox visibleKeys={bulkVisibleKeys} sel={multi.sel} onToggleAll={multi.toggleAll} />
                 </th>
               )}
-              {showNs && (
-                <th scope="col" className="px-2 py-1.5 font-medium" aria-sort={ariaSortOf(headerSort, -1)}>
-                  <button
-                    type="button"
-                    data-testid="resource-colsort-namespace"
-                    onClick={() => onHeaderSortClick(-1, "text")}
-                    className="hover:text-accent"
-                  >
-                    Namespace
-                  </button>
-                </th>
-              )}
+              {showNs && nsAfter === -1 && nsHeader}
               {shownCols.map((i) => (
-                <th
-                  key={i}
-                  scope="col"
-                  className={`px-2 py-1.5 font-medium${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
-                  title={table.columns[i].description}
-                  aria-sort={ariaSortOf(headerSort, i)}
-                >
-                  <button
-                    type="button"
-                    data-testid={`resource-colsort-${i}`}
-                    onClick={() => onHeaderSortClick(i, sortTypeOf(table.columns[i].name, table.columns[i].type))}
-                    className="hover:text-accent"
+                <Fragment key={i}>
+                  <th
+                    scope="col"
+                    className={`px-2 py-1.5 font-medium${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
+                    title={table.columns[i].description}
+                    aria-sort={ariaSortOf(headerSort, i)}
                   >
-                    {table.columns[i].name}
-                  </button>
-                </th>
+                    <button
+                      type="button"
+                      data-testid={`resource-colsort-${i}`}
+                      onClick={() => onHeaderSortClick(i, sortTypeOf(table.columns[i].name, table.columns[i].type))}
+                      className="hover:text-accent"
+                    >
+                      {table.columns[i].name}
+                    </button>
+                  </th>
+                  {showNs && i === nsAfter && nsHeader}
+                </Fragment>
               ))}
               {/* CS-29a (29-4): extra headers stay LAST, after the server
                   columns (also when the Wide toggle changes them). */}
@@ -1189,16 +1199,18 @@ export default function ResourceTable({
                       />
                     </td>
                   )}
-                  {showNs && <td className="px-2 py-1 text-muted">{row.namespace ?? ""}</td>}
+                  {showNs && nsAfter === -1 && nsCell(row)}
                   {shownCols.map((i) => (
-                    <td
-                      key={i}
-                      className={`${isMonoColumn(table.columns[i].name) ? "mono " : ""}px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
-                    >
-                      {healthView !== null && i === healthIdx
-                        ? renderHealthCell(healthView.healthOfRow.get(row))
-                        : renderCell(table.columns[i].name, row.cells[i] ?? null, kindKey)}
-                    </td>
+                    <Fragment key={i}>
+                      <td
+                        className={`${isMonoColumn(table.columns[i].name) ? "mono " : ""}px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
+                      >
+                        {healthView !== null && i === healthIdx
+                          ? renderHealthCell(healthView.healthOfRow.get(row))
+                          : renderCell(table.columns[i].name, row.cells[i] ?? null, kindKey)}
+                      </td>
+                      {showNs && i === nsAfter && nsCell(row)}
+                    </Fragment>
                   ))}
                   {/* CS-29a (29-4): one extra cell per header — text only. */}
                   {extraColumns?.headers.map((h) => {
@@ -1220,7 +1232,8 @@ export default function ResourceTable({
                           </span>
                         ) : bar !== null ? (
                           <span title={bar.reason}>
-                            {bar.label} <span className="text-faint">({bar.reason})</span>
+                            <span aria-hidden="true">{EMPTY_GLYPH}</span>
+                            <span className="sr-only">{`${bar.label}: ${bar.reason}`}</span>
                           </span>
                         ) : (
                           cell.text
@@ -1229,7 +1242,7 @@ export default function ResourceTable({
                     );
                   })}
                   {rowMenu !== undefined && (
-                    <td className="px-2 py-1">
+                    <td className="px-2 py-0">
                       {(() => {
                         const ref = bulkRefOf(row);
                         return ref === null ? null : (

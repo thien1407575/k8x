@@ -69,6 +69,7 @@ import {
   qosText,
   stateText,
 } from "../../lib/inspect/inspect";
+import { ageText } from "../../lib/inspect/events";
 import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState";
 import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
@@ -87,6 +88,26 @@ import InspectorPodConfig from "./InspectorPodConfig";
 import InspectorEnvironment, { type LoadPodEnvironment } from "./InspectorEnvironment";
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
 import { OwnerLink, podOwnerApiVersion, type OwnerResolver } from "./InspectorRelated";
+
+/** "3d ago" for an RFC 3339 instant; the raw text when it does not parse; the empty glyph when absent. */
+function relativeInstant(instant: string | null | undefined): string {
+  if (instant === null || instant === undefined || instant === "") return EMPTY_GLYPH;
+  const ms = Date.parse(instant);
+  if (Number.isNaN(ms)) return displayText(instant);
+  return `${ageText(Math.max(0, Math.floor((Date.now() - ms) / 1000)))} ago`;
+}
+
+/** The exact instant for a `title`, only when it is a parseable instant. */
+function instantTitle(instant: string | null | undefined): string | undefined {
+  if (instant === null || instant === undefined || Number.isNaN(Date.parse(instant))) return undefined;
+  return displayText(instant);
+}
+
+/** `stateText` with the running instant shown relative ("Running since 3d ago"). */
+function stateLabel(state: Parameters<typeof stateText>[0]): string {
+  if (state.state === "running" && state.startedAt) return `Running since ${relativeInstant(state.startedAt)}`;
+  return stateText(state);
+}
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
 import type { ManifestView, PortForwardInfo, ResourceRef, TopoNode } from "../../lib/bindings";
@@ -525,7 +546,7 @@ function InspectorViewInner({
     { id: "spec", title: "Pod spec", defaultOpen: false },
     { id: "conditions", title: "Conditions", defaultOpen: conditionsOpen },
     { id: "metadata", title: "Metadata", defaultOpen: true },
-    { id: "json", title: "Raw JSON", defaultOpen: true },
+    { id: "json", title: "YAML", defaultOpen: true },
   ];
   const sections = useSectionState("pod", defs, { remember: rememberSections });
   const { setOpen } = sections;
@@ -747,8 +768,8 @@ function InspectorViewInner({
                   <span className="mono [overflow-wrap:anywhere]">{displayText(c.image)}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>{stateText(c.state)}</span>
-                  <span className="text-muted">Ready {c.ready ? "true" : "false"}</span>
+                  <span title={instantTitle(c.state.state === "running" ? c.state.startedAt : null)}>{stateLabel(c.state)}</span>
+                  <span className="text-muted">{c.ready ? "Ready" : "Not ready"}</span>
                   <span>Restarts {c.restartCount}</span>
                 </div>
                 {c.lastState !== null && <div className="mt-1 text-muted">Last: {stateText(c.lastState)}</div>}
@@ -1104,7 +1125,9 @@ function InspectorViewInner({
               <span className="text-muted">Priority</span>
               <span>{displayText(data.priorityClass)}</span>
               <span className="text-muted">Created</span>
-              <span className="mono">{displayText(data.createdAt)}</span>
+              <span className="mono" title={instantTitle(data.createdAt)}>
+                {relativeInstant(data.createdAt)}
+              </span>
             </div>
 
             {data.labels.length > 0 && (
@@ -1148,7 +1171,7 @@ function InspectorViewInner({
         {show("json") && (
           <InspectorSection
             id="json"
-            title="Raw JSON"
+            title="YAML"
             open={isOpen("json")}
             onToggle={(open) => toggle("json", open)}
           >

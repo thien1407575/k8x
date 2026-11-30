@@ -160,12 +160,13 @@ describe("ResourceTable — first page", () => {
     expect(rowsShown()).toHaveLength(3);
   });
 
-  it("all namespaces: Namespace column first, scope label, allNamespaces arg", async () => {
+  // cs-ui-q4 ruling R-q4-1 (design-review.md): Name leads, Namespace follows, as in the Pods table.
+  it("all namespaces: Name then Namespace columns, scope label, allNamespaces arg", async () => {
     const list = server(DEPLOY_FIXTURE.rows);
     mount(list, { namespace: "*" });
     await screen.findByText("checkout-api");
     expect(list.mock.calls[0][0]).toMatchObject({ namespace: null, allNamespaces: true });
-    expect(headers()[0]).toBe("Namespace");
+    expect(headers().slice(0, 2)).toEqual(["Name", "Namespace"]);
     expect(screen.getByTestId("resource-scope").textContent).toBe("all namespaces");
   });
 

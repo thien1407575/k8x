@@ -423,8 +423,8 @@ function NodesUsageTable({
         : usageBar(n.usage.memoryBytes, n.allocatable.memoryBytes);
     },
     headers: [
-      { id: "cpu", label: "CPU (metrics-server)", title: "Current CPU usage · source: metrics-server", sortable: true },
-      { id: "mem", label: "MEM (metrics-server)", title: "Current memory working set · source: metrics-server", sortable: true },
+      { id: "cpu", label: "CPU", title: "Current CPU usage · source: metrics-server", sortable: true },
+      { id: "mem", label: "MEM", title: "Current memory working set · source: metrics-server", sortable: true },
     ],
     cell: (row, id) =>
       nodeUsageCell(view.index.get(nodeUsageKey(row.name)), id === "cpu" ? "cpu" : "memory", view.state, elapsedMs),
@@ -1890,8 +1890,22 @@ export default function App() {
   /** CS-43: latest kind index for command handlers (cluster-scoped pin, scope gate). */
   const navKindIndexRef = useRef(navKindIndex);
   navKindIndexRef.current = navKindIndex;
+  /**
+   * cs-ui-q4 q4-2: last-known namespace scope per cluster. A cluster-scoped list
+   * (Nodes, Namespaces) replaces the unpinned namespaced preview tab, so
+   * `stickyNamespace` returns null; without this the scope would reset to the
+   * context default. Written only from a real sticky value (idempotent).
+   */
+  const lastScopeRef = useRef<Map<string, string>>(new Map());
+  const stickyScope = stickyNamespace(shell, windowClusterId, isNamespaced);
+  if (windowClusterId !== null && stickyScope !== null) {
+    lastScopeRef.current.set(windowClusterId, stickyScope);
+  }
   const currentNamespace =
-    stickyNamespace(shell, windowClusterId, isNamespaced) ?? pinned?.defaultNamespace ?? "";
+    stickyScope ??
+    (windowClusterId === null ? undefined : lastScopeRef.current.get(windowClusterId)) ??
+    pinned?.defaultNamespace ??
+    "";
   /** Latest value for command handlers / async callbacks (like liveActivityRef). */
   const currentNamespaceRef = useRef(currentNamespace);
   currentNamespaceRef.current = currentNamespace;
@@ -6573,7 +6587,7 @@ export default function App() {
           the banner (with Reconnect) can sit AFTER main in DOM order while
           rendering in the titlebar (tab order = ui-ux §5). */}
       <header data-testid="titlebar" className="contents">
-        <div className="col-start-1 col-end-2 row-start-1 row-end-2 flex min-w-0 items-center gap-3 border-b border-border bg-bg2 px-3 py-2 text-sm">
+        <div className="col-start-1 col-end-3 row-start-1 row-end-2 flex min-w-0 items-center gap-3 overflow-hidden border-b border-border bg-bg2 px-3 py-2 text-sm">
           <span data-testid="titlebar-logo" className="shrink-0 font-bold tracking-wide">
             k8<span className="text-accent">x</span>
           </span>
@@ -6602,7 +6616,7 @@ export default function App() {
         </div>
         <div
           ref={pickerCell}
-          className="col-start-3 col-end-4 row-start-1 row-end-2 flex items-center justify-end gap-2 border-b border-border bg-bg2 px-3 py-2"
+          className="col-start-3 col-end-4 row-start-1 row-end-2 flex items-center justify-end gap-2 whitespace-nowrap border-b border-border bg-bg2 px-3 py-2"
         >
           {/* Rendered once the context list has settled (loaded, or failed):
               an options-less select during the first load is unusable and made
@@ -6660,7 +6674,7 @@ export default function App() {
               data-testid="safe-cluster-toggle"
               aria-pressed={windowSafe}
               onClick={toggleWindowSafe}
-              className="rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent"
+              className="shrink-0 whitespace-nowrap rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent"
             >
               {windowSafe ? "Remove safe flag" : "Mark as safe"}
             </button>
@@ -6971,7 +6985,7 @@ export default function App() {
           >
             <span className="inline-flex items-center gap-1 text-fg">
               <Icon name="context" className="shrink-0" />
-              {pinned.contextName}
+              <span className="sr-only">{pinned.contextName}</span>
             </span>
             <span className={chip.className}>{chip.label}</span>
             <BannerVersion version={versionFor(versionOf, pinned.id)} />
@@ -6989,7 +7003,7 @@ export default function App() {
           >
             <span className="inline-flex items-center gap-1 text-fg">
               <Icon name="context" className="shrink-0" />
-              {pinned.contextName}
+              <span className="sr-only">{pinned.contextName}</span>
             </span>
             <span className={chip.className}>{chip.label}</span>
             <BannerVersion version={versionFor(versionOf, pinned.id)} />
