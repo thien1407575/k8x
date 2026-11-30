@@ -154,7 +154,7 @@ function createdText(createdAt: string | null): string {
   const ms = Date.parse(createdAt);
   if (Number.isNaN(ms)) return createdAt;
   const secs = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  return `${ageText(secs)} ago (${createdAt})`;
+  return `${ageText(secs)} ago`;
 }
 
 /** One Metadata row: label | value (ui-ux §5.2 kv rows). No `title` tooltip:
@@ -1030,7 +1030,7 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
         </pre>
       );
       // Tab mode: the YAML tab shows the JSON directly (no collapsible section).
-      jsonEl = frame.part !== undefined ? <div className="px-3 py-2">{jsonPre}</div> : section("json", "Raw JSON", jsonPre);
+      jsonEl = frame.part !== undefined ? <div className="px-3 py-2">{jsonPre}</div> : section("json", "YAML", jsonPre);
       bodyAfter = (
         <>
           {kindBlocksEl}

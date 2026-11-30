@@ -1,0 +1,17 @@
+EVD-cs-ui-q4-2 — slice logs (vitest, via `just ui-check`)
+
+== q4-4 (title-bar cells, Mark as safe nowrap, pill name sr-only, Nodes CPU/MEM headers, ContextPicker max-w-48) ==
+just ui-check: Test Files 5 failed | 505 passed (510); Tests 21 failed | 5170 passed (5191)
+All 21 failures belong to LATER slices (q4-5 .. q4-8):
+  q4.components.test.tsx: ListFrame (2), TopologyGraph (1), PodsStatusChips (1), Sidebar (2)
+  q4.theme-and-source.test.ts: displayCell (4)
+  PodsTable.q4.test.tsx (3), ResourceTable.q4.test.tsx (4), InspectorView.q4.test.tsx (4)
+No failure in App.q4.titlebar.test.tsx or in "Nodes usage headers" (q4-4 reds now green).
+
+== q4-5 / q4-6 (list layout, cell text) ==
+Commits da245262 (q4-5), 27999d82 (q4-6). Per-slice logs were not captured then; the final run below covers both. Ruling R-q4-1 edits ResourceTable.test.tsx (integrity-ack at merge).
+
+== q4-7 / q4-8 + final (commit c016f3ee) ==
+just ui-check: Test Files 510 passed (510); Tests 5191 passed (5191); tsc and eslint clean.
+BASE_REF=1c54bc74 just guard: zone-guard changed=19 zoneA=0 zoneB=0; test-integrity: OK
+EVD-cs-ui-q4-1 deferred until first demo (DECISIONS #32). EVD-cs-ui-q4-3 (live WebView2 check): manual check needed.

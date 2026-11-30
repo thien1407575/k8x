@@ -822,8 +822,8 @@ export default function PodsTable({
           interactive
             ? // `pods-grid` = semantic marker for the App-level key handler
               // (production identity; `data-testid` stays test-only).
-              "pods-grid min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
-            : "min-h-0 flex-1 overflow-auto"
+              "pods-grid min-h-0 min-w-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            : "min-h-0 min-w-0 flex-1 overflow-auto"
         }
         style={{ height: viewportHeight }}
       >
@@ -831,7 +831,7 @@ export default function PodsTable({
           data-testid="pods-table"
           data-density={density}
           aria-rowcount={pods.length + 1}
-          className="w-full border-collapse text-xs"
+          className="w-max border-collapse text-xs"
         >
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
@@ -1051,7 +1051,7 @@ export default function PodsTable({
                     </div>
                   </td>
                   {showNamespace && isVisible("namespace") && (
-                    <td className="px-2 py-1 text-muted">
+                    <td className="whitespace-nowrap px-2 py-1 text-muted">
                       <div className="max-w-[12rem] truncate" title={pod.namespace}>
                         {pod.namespace}
                       </div>
@@ -1094,7 +1094,7 @@ export default function PodsTable({
                   {isVisible("age") && <td className="px-2 py-1 text-right text-faint">{formatAge(pod.ageSecs)}</td>}
                   {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
                   {hasActions && (
-                    <td className="px-2 py-1">
+                    <td className="px-2 py-0">
                       <div className="flex justify-end gap-1">
                         {showLogs && (
                           <IconButton

@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { TopoKind, TopoNode, Topology } from "../../lib/bindings";
-import { describeNode, healthLabel, layoutTopology, neighbor, type Dir, type PlacedNode } from "../../lib/topology/layout";
+import { describeNode, healthLabel, layoutTopology, neighbor, PAD, type Dir, type PlacedNode } from "../../lib/topology/layout";
 import { HealthGlyph } from "./TopologyLegend";
 
 export interface TopologyGraphProps {
@@ -39,6 +39,13 @@ function edgePath(x1: number, y1: number, x2: number, y2: number): string {
 export default function TopologyGraph({ topology, unavailable, onOpen, onEscape }: TopologyGraphProps): ReactElement {
   const layout = useMemo(() => layoutTopology(topology), [topology]);
   const byId = useMemo(() => new Map(layout.nodes.map((n) => [n.id, n])), [layout]);
+  // Crop the canvas to the drawn nodes (+ PAD) so a lone root is not a five-layer blank canvas.
+  const crop = useMemo(() => {
+    if (layout.nodes.length === 0) return { x: 0, width: layout.width };
+    const minX = Math.min(...layout.nodes.map((n) => n.x));
+    const maxX = Math.max(...layout.nodes.map((n) => n.x + n.w));
+    return { x: minX - PAD, width: maxX - minX + PAD * 2 };
+  }, [layout]);
   const [active, setActive] = useState<string | null>(null);
   const refs = useRef(new Map<string, SVGGElement>());
   const keyboardMoved = useRef(false);
@@ -162,9 +169,9 @@ export default function TopologyGraph({ topology, unavailable, onOpen, onEscape 
           role="img"
           tabIndex={0}
           aria-label={`Topology of ${rootText} in ${topology.namespace}: ${layout.nodes.length} objects, ${layout.edges.length} connections. Arrow keys move between objects, Enter opens one.`}
-          width={layout.width}
+          width={crop.width}
           height={layout.height}
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          viewBox={`${crop.x} 0 ${crop.width} ${layout.height}`}
           className="max-w-none outline-none focus-visible:ring-1 focus-visible:ring-accent"
           onKeyDown={onKeyDown}
         >

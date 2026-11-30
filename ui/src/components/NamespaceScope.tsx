@@ -7,7 +7,7 @@
  *
  * - Trigger: text button (a value display, #57 exemption) with `aria-haspopup`
  *   and `aria-expanded`. Disabled → `aria-disabled` (still focusable), `title`
- *   = reason, reason also visible as text.
+ *   = reason, reason also in the DOM as `sr-only` text (q4-3).
  * - Popover: inline (no portal). Filter input focused on open, then a
  *   `role="listbox"`; focus stays on the filter and the active option is
  *   exposed through `aria-activedescendant`.
@@ -124,7 +124,7 @@ export default function NamespaceScope({
   const reason = state.enabled ? null : state.reason;
 
   return (
-    <div className="relative inline-flex items-center gap-2">
+    <div className="relative inline-flex shrink-0 items-center gap-2">
       <button
         type="button"
         data-testid="ns-scope-trigger"
@@ -134,7 +134,7 @@ export default function NamespaceScope({
         aria-disabled={disabled ? "true" : undefined}
         title={reason ?? undefined}
         onClick={() => (open ? closePanel() : openPanel())}
-        className={`inline-flex min-h-6 items-center gap-1 rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-border2 focus:border-accent focus-visible:ring-1 focus-visible:ring-accent ${
+        className={`inline-flex min-h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-border2 focus:border-accent focus-visible:ring-1 focus-visible:ring-accent ${
           disabled ? "cursor-not-allowed opacity-60" : ""
         }`}
       >
@@ -143,7 +143,7 @@ export default function NamespaceScope({
       </button>
 
       {reason !== null && (
-        <span data-testid="ns-scope-reason" className="text-xs text-muted">
+        <span data-testid="ns-scope-reason" className="sr-only">
           {reason}
         </span>
       )}
@@ -152,7 +152,7 @@ export default function NamespaceScope({
         <div
           data-testid="ns-scope-panel"
           onKeyDown={onKeyDown}
-          className="absolute left-0 top-full z-30 mt-1 flex w-72 flex-col gap-2 rounded border border-border bg-panel p-2 shadow-lg"
+          className="absolute right-0 top-full z-30 mt-1 flex w-72 max-w-[calc(100vw-1rem)] flex-col gap-2 rounded border border-border bg-panel p-2 shadow-lg"
         >
           <input
             type="text"
