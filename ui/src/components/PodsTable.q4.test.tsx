@@ -1,9 +1,11 @@
 /**
  * cs-ui-q4 q4-5 [red] — Pods half of the shared list contract (defects 4 and 5), class-token level.
- * Same tokens as ResourceTable.q4.test.tsx: wrapper `min-w-0`, table `w-max`, body-row `h-8`; the Namespace
- * cell never wraps. Existing PodsTable tests stay untouched and green. Planner-owned, READ-ONLY.
+ * Same tokens as ResourceTable.q4.test.tsx: wrapper `min-w-0`, table `w-max`; the Namespace cell never wraps;
+ * the row-action cell has no vertical padding (a 24px button + `py-1` = 32px > the 30px row, so the row grew;
+ * both tables already set the 30px inline height). Existing PodsTable tests stay untouched and green.
+ * Planner-owned, READ-ONLY.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import PodsTable from "./PodsTable";
 import { MOCK_PODS } from "../lib/mock-data";
@@ -24,9 +26,18 @@ describe("PodsTable — sizing and row height (defects 4, 5)", () => {
     expect(tokens(table)).not.toContain("w-full");
   });
 
-  it("every body row has the shared row-height token h-8", () => {
+  it("the row-action cell adds no vertical padding, so the row keeps its 30px height", () => {
+    render(<PodsTable pods={pods} onOpenLogs={vi.fn()} />);
+    for (const pod of pods) {
+      const cell = screen.getByRole("button", { name: `Logs for ${pod.name}` }).closest("td") as HTMLElement;
+      expect(tokens(cell), pod.name).toContain("py-0");
+      expect(tokens(cell), pod.name).not.toContain("py-1");
+    }
+  });
+
+  it("guard: compact rows keep the 30px inline height", () => {
     render(<PodsTable pods={pods} />);
-    for (const pod of pods) expect(tokens(screen.getByTestId(`pod-row-${pod.name}`)), pod.name).toContain("h-8");
+    expect(screen.getByTestId(`pod-row-${pods[0].name}`).style.height).toBe("30px");
   });
 
   it("the Namespace cell never wraps", () => {
