@@ -33,7 +33,7 @@ export default function PodsStatusChips({ active, counts, onToggle }: PodsStatus
           >
             {pressed && <Icon name="check" />}
             <span>{STATUS_CHIP_LABEL[chip]}</span>
-            <span data-testid={`pods-status-chip-count-${chip}`} className="tabular-nums opacity-70">
+            <span data-testid={`pods-status-chip-count-${chip}`} className="tabular-nums">
               {counts[chip]}
             </span>
           </button>

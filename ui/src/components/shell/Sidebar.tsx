@@ -181,7 +181,7 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
         <span
           data-testid="nav-kind-dot"
           aria-hidden="true"
-          className="size-1.5 shrink-0 rounded-sm"
+          className="size-2 shrink-0 rounded-sm"
           style={{ backgroundColor: `var(${colorVar})` }}
         />
         <span className="truncate">{item.label}</span>
@@ -206,7 +206,7 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
       >
         <div
           title={group.label}
-          className={`flex h-6.5 cursor-pointer items-center gap-1 rounded pr-1.5 text-sm font-semibold text-fg hover:bg-panel ${
+          className={`flex min-h-6.5 cursor-pointer items-center gap-1 rounded pr-1.5 text-sm font-semibold text-fg hover:bg-panel ${
             row.depth > 0 ? "pl-4" : "pl-1.5"
           }`}
         >
@@ -214,7 +214,7 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
             name="chevron-right"
             className={`shrink-0 text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
           />
-          <span className="truncate">{group.label}</span>
+          <span className="min-w-0 break-words">{group.label}</span>
         </div>
         {expanded && (
           <ul role="group">
