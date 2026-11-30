@@ -5,6 +5,7 @@
 import type { ReactElement } from "react";
 import { conditionRowsOf, type ConditionRow } from "../../../lib/inspect/workload/conditions";
 import { displayText } from "../../../lib/inspect/inspect";
+import { EMPTY_GLYPH } from "../../../lib/table/emptyGlyph";
 import HealthChip from "./HealthChip";
 
 export default function ConditionsTable({ doc }: { doc: Record<string, unknown> }): ReactElement | null {
@@ -40,8 +41,8 @@ function ConditionLine({ row }: { row: ConditionRow }): ReactElement {
         <td className="py-0.5 pr-2">
           <HealthChip tone={row.tone} label={row.state} />
         </td>
-        <td className="mono py-0.5 pr-2 [overflow-wrap:anywhere]">{row.reason === null ? "—" : displayText(row.reason)}</td>
-        <td className="mono py-0.5 [overflow-wrap:anywhere]">{row.since === null ? "—" : displayText(row.since)}</td>
+        <td className="mono py-0.5 pr-2 [overflow-wrap:anywhere]">{row.reason === null ? EMPTY_GLYPH : displayText(row.reason)}</td>
+        <td className="mono py-0.5 [overflow-wrap:anywhere]">{row.since === null ? EMPTY_GLYPH : displayText(row.since)}</td>
       </tr>
       {row.message !== null && (
         <tr>

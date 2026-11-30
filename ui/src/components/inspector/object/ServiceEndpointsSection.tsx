@@ -12,6 +12,7 @@ import { resourceServiceEndpoints } from "../../../lib/api";
 import type { EndpointRow_Serialize, ServiceEndpoints_Serialize } from "../../../lib/bindings";
 import { displayText } from "../../../lib/inspect/inspect";
 import Icon from "../../icons/Icon";
+import { EMPTY_GLYPH } from "../../../lib/table/emptyGlyph";
 
 export type LoadServiceEndpoints = (clusterId: string, namespace: string, service: string) => Promise<ServiceEndpoints_Serialize>;
 
@@ -133,7 +134,7 @@ export default function ServiceEndpointsSection({
               ) : (
                 <span className="mono">{displayText(e.pod)}</span>
               )}
-              <span className="mono text-muted">{e.node === null ? "—" : displayText(e.node)}</span>
+              <span className="mono text-muted">{e.node === null ? EMPTY_GLYPH : displayText(e.node)}</span>
             </li>
           ))}
         </ul>

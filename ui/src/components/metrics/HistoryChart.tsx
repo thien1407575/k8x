@@ -17,6 +17,7 @@
  * - y tick labels use `formatValue(metric, tick)`.
  */
 import type { HistoryMetric } from "../../lib/bindings";
+import { EMPTY_GLYPH } from "../../lib/table/emptyGlyph";
 import {
   chartScale,
   formatValue,
@@ -63,7 +64,7 @@ const MAX_SERIES = 8;
 
 function clock(t: number): string {
   const d = new Date(t * 1000);
-  if (Number.isNaN(d.getTime())) return "—";
+  if (Number.isNaN(d.getTime())) return EMPTY_GLYPH;
   return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 

@@ -30,6 +30,7 @@
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
+import { EMPTY_GLYPH } from "../../lib/table/emptyGlyph";
 import type { ManifestView, ResourceRef } from "../../lib/bindings";
 // CS-21-2c: use the api aliases (`ResourceEvents_Serialize`), NOT the bindings
 // union — the loaders resolve to the Serialize shapes, same as ObjectBody.
@@ -175,8 +176,8 @@ function summaryOf(resource: string, doc: Rec): ReactNode {
       .join(", ");
     return (
       <div className="flex flex-wrap gap-x-3 gap-y-1">
-        <Fact label="Cluster IP">{typeof spec.clusterIP === "string" ? displayText(spec.clusterIP) : "—"}</Fact>
-        <Fact label="Ports">{portText === "" ? "—" : `${portText}${ports.length > 4 ? ` +${ports.length - 4}` : ""}`}</Fact>
+        <Fact label="Cluster IP">{typeof spec.clusterIP === "string" ? displayText(spec.clusterIP) : EMPTY_GLYPH}</Fact>
+        <Fact label="Ports">{portText === "" ? EMPTY_GLYPH : `${portText}${ports.length > 4 ? ` +${ports.length - 4}` : ""}`}</Fact>
       </div>
     );
   }

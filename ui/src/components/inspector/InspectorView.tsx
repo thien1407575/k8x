@@ -60,6 +60,7 @@ import { Fragment, useCallback, useEffect, useId, useRef, useState, type Keyboar
 import type { Activity } from "../../lib/shell/activity";
 import { describePodSpec, podEvents, podUsage, resourcePodConfigRefs, secretReveal, type PodDescribe } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
+import { EMPTY_GLYPH } from "../../lib/table/emptyGlyph";
 import {
   displayText,
   envSourceText,
@@ -1065,7 +1066,7 @@ function InspectorViewInner({
               {data.conditions.map((cond, i) => (
                 <div key={`${cond.type}-${i}`}>
                   {displayText(cond.type)} · {displayText(cond.status)} ·{" "}
-                  {cond.reason === null ? "—" : displayText(cond.reason)}
+                  {cond.reason === null ? EMPTY_GLYPH : displayText(cond.reason)}
                 </div>
               ))}
             </div>
@@ -1084,7 +1085,7 @@ function InspectorViewInner({
               <span className="text-muted">Controlled by</span>
               <span data-testid="inspector-controlled-by" className="min-w-0">
                 {data.controlledBy === null ? (
-                  "—"
+                  EMPTY_GLYPH
                 ) : (
                   <OwnerLink
                     owner={{ ...data.controlledBy, apiVersion: podOwnerApiVersion(data.controlledBy.kind) }}
