@@ -48,7 +48,9 @@ impl Scratch {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        Scratch(std::env::temp_dir().join(format!("k8x-dsess-{}-{nanos}-{n}", std::process::id())))
+        let dir = std::env::temp_dir().join(format!("k8x-dsess-{}-{nanos}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("test-only: create scratch dir");
+        Scratch(dir)
     }
 }
 impl Drop for Scratch {
