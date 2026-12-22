@@ -126,18 +126,18 @@ fn monitor_reports_changes_only() {
 
 #[test]
 fn wsl_launchers_are_detected() {
+    for p in ["wsl.exe", "wsl", "kali.exe", "opensuse-leap-15.6.exe"] {
+        assert!(is_wsl_program(Path::new(p)), "{p}");
+    }
+    #[cfg(windows)]
     for p in [
         r"C:\Windows\System32\wsl.exe",
         r"C:\WINDOWS\system32\WSL.EXE",
-        "wsl.exe",
-        "wsl",
         r"C:\Windows\System32\bash.exe",
         r"C:\Windows\Sysnative\bash.exe",
         r"C:\Windows\System32\wslhost.exe",
         r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\ubuntu2204.exe",
         r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\debian.exe",
-        "kali.exe",
-        "opensuse-leap-15.6.exe",
     ] {
         assert!(is_wsl_program(Path::new(p)), "{p}");
     }
