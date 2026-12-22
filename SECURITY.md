@@ -1,35 +1,38 @@
 # Security Policy
 
-## Báo cáo lỗ hổng
+## Reporting a vulnerability
 
-**Không** mở issue public cho lỗ hổng bảo mật.
+**Do not** open a public issue for a security vulnerability.
 
-Dùng **GitHub Private Vulnerability Reporting**: tab *Security* → *Report a vulnerability*.
-<!-- TODO: bật Private Vulnerability Reporting trong Settings → Code security. Có thể thêm email liên hệ dự phòng. -->
+Use **GitHub Private Vulnerability Reporting**: open the repository's *Security* tab and choose *Report a vulnerability*. The report stays private between you and the maintainers until a fix is published.
 
-Vui lòng gửi kèm: phiên bản k8x, OS, mô tả, bước tái hiện / PoC, tác động dự kiến.
+Please include:
 
-## Cam kết phản hồi
+- the k8x version (or commit) and your operating system;
+- a description of the issue;
+- steps to reproduce, or a proof of concept;
+- the impact you expect.
 
-| Bước | Thời hạn |
+## Response targets
+
+| Step | Target |
 |---|---|
-| Xác nhận đã nhận | 72 giờ |
-| Đánh giá mức độ ban đầu | 7 ngày |
-| Bản vá Critical | 7 ngày sau khi xác nhận |
-| Bản vá High | 30 ngày |
-| Medium/Low | release kế tiếp |
+| Acknowledge the report | 72 hours |
+| Initial severity assessment | 7 days |
+| Fix for Critical issues | 7 days after confirmation |
+| Fix for High issues | 30 days |
+| Medium / Low | next release |
 
-Chúng tôi phát hành GitHub Security Advisory (và xin CVE khi phù hợp), ghi công người báo cáo nếu đồng ý.
+We publish a GitHub Security Advisory (and request a CVE when appropriate), and credit the reporter if they agree.
 
-## Phạm vi
+## Scope
 
-Trong phạm vi: ứng dụng desktop k8x, CLI `k8x`, MCP server (`k8x mcp serve`), ACP bridge, cơ chế auto-update, artifact release chính thức.
+In scope: the k8x desktop app, the `k8x` CLI, the MCP server (`k8x mcp serve`), the ACP bridge, the auto-update mechanism, and official release artifacts.
 
-Đặc biệt quan tâm: lộ kubeconfig/token/Secret, vượt policy/approval của agent, prompt injection dẫn tới thao tác ghi,
-lỗ hổng MCP HTTP (auth, Origin/Host, DNS rebinding), escape khỏi Tauri capability/CSP, supply chain của bản release.
+Of particular interest: leaks of kubeconfig contents, tokens or Secret values; bypassing the agent policy or approval step; prompt injection that leads to a write operation; MCP HTTP issues (authentication, Origin/Host checks, DNS rebinding); escaping the Tauri capability set or CSP; and supply-chain issues in release builds.
 
-Ngoài phạm vi: lỗ hổng trong chính Kubernetes API server hoặc cluster của bạn; tấn công cần quyền admin máy local sẵn có.
+Out of scope: vulnerabilities in the Kubernetes API server or in your cluster itself; attacks that already require administrator access to the local machine.
 
-## Phiên bản được hỗ trợ
+## Supported versions
 
-Trước 1.0: chỉ bản phát hành mới nhất nhận bản vá bảo mật.
+Before 1.0, only the latest release receives security fixes.
