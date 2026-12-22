@@ -146,6 +146,7 @@ describe("App — `s` pod shell key (cs-p1-hardening C1)", () => {
     selectPod();
     press("s");
     await waitFor(() => expect(tabsIn("bottom")).toHaveLength(1));
+    await waitFor(() => expect(fake.views).toHaveLength(1));
 
     // Exactly one resolution, for the window's cluster and the selected pod.
     expect(fake.calls).toEqual([{ clusterId: "prod-eu-west", namespace: POD.namespace, pod: POD.name }]);

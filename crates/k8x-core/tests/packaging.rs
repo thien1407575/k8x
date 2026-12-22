@@ -1111,7 +1111,12 @@ fn za14_workflow_cargo_installs_are_exact_and_locked() {
     for path in workflow_files() {
         let text = read_text(&path);
         let label = path.display().to_string();
+        let mut tauri_cli_installs_here = 0;
+        let mut has_tauri_build = false;
         for line in yaml_code_lines(&text) {
+            if is_tauri_build_invocation(line) {
+                has_tauri_build = true;
+            }
             assert!(
                 !line.to_ascii_lowercase().contains("binstall"),
                 "{label}: cargo-binstall fetches prebuilt binaries: {line}"
@@ -1154,13 +1159,20 @@ fn za14_workflow_cargo_installs_are_exact_and_locked() {
             );
             if toks.contains(&"tauri-cli") {
                 assert_eq!(ver, "=2.12.4", "{label}: tauri-cli is frozen at =2.12.4");
+                tauri_cli_installs_here += 1;
                 tauri_cli_installs += 1;
             }
         }
+        if has_tauri_build {
+            assert!(
+                tauri_cli_installs_here >= 1,
+                "{label}: workflow runs cargo tauri build but has no tauri-cli install"
+            );
+        }
     }
-    assert_eq!(
-        tauri_cli_installs, 1,
-        "exactly one tauri-cli install (build-check)"
+    assert!(
+        tauri_cli_installs >= 1,
+        "at least one tauri-cli install (build-check/release)"
     );
     let code = yaml_code_lines(&build_check_yml()).join("\n");
     for banned in ["taiki-e/install-action", "tauri-cli@"] {
@@ -1850,6 +1862,12 @@ fn zag2_allowed_lines(file: &str) -> &'static [&'static str] {
             "- run: cargo install tauri-cli --version =2.12.4 --locked",
             "- name: cargo tauri build (debug)",
             r#"run: cargo tauri build --debug --bundles "$BUNDLES" -- --locked"#,
+        ],
+        "release.yml" => &[
+            "- name: Tauri system deps (Linux)",
+            "- run: cargo install tauri-cli --version =2.12.4 --locked",
+            "- name: cargo tauri build (release)",
+            r#"run: cargo tauri build --bundles "$BUNDLES" -- --locked"#,
         ],
         "ci.yml" => &["- name: Tauri system deps (WebKitGTK)"],
         "build.rs" => &["tauri_build::build()"],
