@@ -1,0 +1,144 @@
+# k8x release — build desktop bundles on 3 OS; publish on version tag (v*).
+# workflow_dispatch runs the same unsigned build and uploads workflow artifacts,
+# but never creates a GitHub Release.
+# Action pins reuse the SHAs already vetted in ci.yml / build-check.yml (plus
+# upload/download-artifact v7.0.2 / v8.0.2). Matrix values reach `run:` only via env.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, bundles: "nsis,msi", leg: windows }
+          - { os: macos-14, bundles: "app,dmg", leg: macos }
+          - { os: ubuntu-22.04, bundles: "deb,rpm", leg: linux }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1 (đọc rust-toolchain.toml)
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Tauri system deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libssl-dev libxdo-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm -C ui install --frozen-lockfile
+      # Exact version, maintainer-approved (Q3). Installed from crates.io with the crate's own lockfile.
+      - run: cargo install tauri-cli --version =2.12.4 --locked
+      - name: cargo tauri build (release)
+        shell: bash
+        working-directory: crates/k8x-app
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+        run: cargo tauri build --bundles "$BUNDLES" -- --locked
+      - name: Stage bundles and write SHA256SUMS
+        shell: bash
+        env:
+          LEG: ${{ matrix.leg }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          B=target/release/bundle
+          case "$LEG" in
+            windows)
+              find "$B/nsis" -maxdepth 1 -type f -name '*.exe' -exec cp {} dist/ \;
+              find "$B/msi" -maxdepth 1 -type f -name '*.msi' -exec cp {} dist/ \;
+              ;;
+            macos)
+              find "$B/dmg" -maxdepth 1 -type f -name '*.dmg' -exec cp {} dist/ \;
+              ;;
+            linux)
+              find "$B/deb" -maxdepth 1 -type f -name '*.deb' -exec cp {} dist/ \;
+              find "$B/rpm" -maxdepth 1 -type f -name '*.rpm' -exec cp {} dist/ \;
+              ;;
+            *)
+              echo "unknown matrix leg: $LEG" >&2
+              exit 1
+              ;;
+          esac
+          test -n "$(ls -A dist)"
+          cd dist
+          files=()
+          for f in *; do
+            if [ "$f" != "SHA256SUMS" ]; then files+=("$f"); fi
+          done
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "${files[@]}" > SHA256SUMS
+          else
+            shasum -a 256 "${files[@]}" > SHA256SUMS
+          fi
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: k8x-${{ matrix.leg }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: Collect release assets and write SHA256SUMS
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          find artifacts -type f -name 'SHA256SUMS' -delete
+          find artifacts -type f -exec cp {} dist/ \;
+          test -n "$(ls -A dist)"
+          cd dist
+          files=()
+          for f in *; do
+            if [ "$f" != "SHA256SUMS" ]; then files+=("$f"); fi
+          done
+          sha256sum "${files[@]}" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "k8x $TAG" --generate-notes
+          fi
