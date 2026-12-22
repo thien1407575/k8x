@@ -1,0 +1,23 @@
+# OSV-Scanner exceptions for Cargo.lock (see docs/configuration.md).
+# Only unfixable transitive advisories from the pinned Tauri/specta toolchain are listed.
+# Re-check when Tauri or specta is upgraded; do not add fixable advisories here.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-06-30
+reason = "chrono is unmaintained (no fixed release); transitive via serde_with <- tauri-utils <- tauri 2.12.5."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0429"
+ignoreUntil = 2027-06-30
+reason = "glib 0.18 VariantStrIter unsoundness; transitive via Tauri 2.12.5 gtk 0.18 Linux stack; fix needs glib 0.20 / newer Tauri."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+ignoreUntil = 2027-06-30
+reason = "paste is unmaintained; transitive via pinned specta =2.0.0-rc.26; no fixed release."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0370"
+ignoreUntil = 2027-06-30
+reason = "proc-macro-error is unmaintained; transitive via glib-macros 0.18 in Tauri Linux stack; no fixed release."
