@@ -3,7 +3,7 @@
  * (openspec/changes/cs-15-logs-viewer/design.md §TypeScript "sessions.ts").
  * `startLogs` is a controllable fake; no IPC.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { LOGS_TARGET_PREFIX, LogSessions, logsTarget, podOfTarget, type LogOptions, type LogTarget } from "./sessions";
 import type { IpcError, LogEvent, LogsSession, StartLogsArgs } from "../api";
 
@@ -12,7 +12,7 @@ type Call = {
   onEvent: (e: LogEvent) => void;
   resolve: (s: LogsSession) => void;
   reject: (e: unknown) => void;
-  stop: ReturnType<typeof vi.fn>;
+  stop: Mock<() => Promise<void>>;
 };
 
 let calls: Call[] = [];

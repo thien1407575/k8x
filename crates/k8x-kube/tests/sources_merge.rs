@@ -1359,7 +1359,7 @@ fn cs36_explicit_file_source_may_be_a_symlink_the_user_chose() {
 #[test]
 fn cs36_extra_source_paths_are_revalidated_by_the_loader() {
     let s = Scratch::new("revalidate");
-    let mut bad: Vec<PathBuf> = vec![
+    let paths: Vec<PathBuf> = vec![
         PathBuf::from("relative.yaml"),
         s.path().join("..").join("x.yaml"),
         s.path().join(".ssh").join("config"),
@@ -1369,15 +1369,20 @@ fn cs36_extra_source_paths_are_revalidated_by_the_loader() {
         s.path().join(".azure").join("t.json"),
     ];
     #[cfg(windows)]
-    bad.extend([
-        PathBuf::from(r"C:\x\.ssh.\k"),
-        PathBuf::from("C:\\x\\.ssh \\k"),
-        PathBuf::from(r"C:\x\k.yaml:stream"),
-        PathBuf::from(r"\\?\C:\x\.ssh\k"),
-        PathBuf::from(r"\\server\share\k.yaml"),
-        PathBuf::from(r"\\.\pipe\x"),
-        PathBuf::from(r"D:relative"),
-    ]);
+    let bad: Vec<PathBuf> = paths
+        .into_iter()
+        .chain([
+            PathBuf::from(r"C:\x\.ssh.\k"),
+            PathBuf::from("C:\\x\\.ssh \\k"),
+            PathBuf::from(r"C:\x\k.yaml:stream"),
+            PathBuf::from(r"\\?\C:\x\.ssh\k"),
+            PathBuf::from(r"\\server\share\k.yaml"),
+            PathBuf::from(r"\\.\pipe\x"),
+            PathBuf::from(r"D:relative"),
+        ])
+        .collect();
+    #[cfg(not(windows))]
+    let bad = paths;
     for p in &bad {
         for src in [file_src(p), folder_src(p)] {
             let m = load_merged(&[], &[src]);
