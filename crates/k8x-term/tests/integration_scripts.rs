@@ -208,14 +208,14 @@ fn kubeconfig_is_never_touched() {
 
 #[test]
 fn argv_and_env_shape_per_shell() {
-    // bash: user args first, then --rcfile <script>
+    // bash: --rcfile <script> before user args (bash rejects `-i --rcfile x`)
     let f = try_fix(ShellKind::Bash, &["-i"], None).expect("bash");
     assert_eq!(
         f.inj.args,
         [
-            OsString::from("-i"),
             "--rcfile".into(),
-            f.inj.script_path.clone().into_os_string()
+            f.inj.script_path.clone().into_os_string(),
+            OsString::from("-i"),
         ]
     );
     assert!(f.inj.env.is_empty());
