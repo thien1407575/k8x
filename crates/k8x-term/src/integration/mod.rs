@@ -86,7 +86,8 @@ impl fmt::Display for IntegrationError {
 
 impl std::error::Error for IntegrationError {}
 
-/// What the spawn must add. `args` = user args (unchanged, first) + k8x args;
+/// What the spawn must add. `args` = user args plus k8x args (for bash the
+/// `--rcfile` pair precedes user args because bash requires long options first);
 /// `env` = non-secret pointers only (zsh: `ZDOTDIR`); never `KUBECONFIG`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Injection {
@@ -128,8 +129,11 @@ pub fn build_injection(
             let path = dir
                 .write_file("integration.sh", &text)
                 .map_err(|_| IntegrationError::Io)?;
-            args.push(OsString::from("--rcfile"));
-            args.push(path.clone().into_os_string());
+            // bash requires GNU long options before short options: `bash -i
+            // --rcfile x` is rejected, `bash --rcfile x -i` is accepted.
+            let mut injected_args = vec![OsString::from("--rcfile"), path.clone().into_os_string()];
+            injected_args.extend(user_args.iter().cloned());
+            args = injected_args;
             (vec![path.clone()], path)
         }
         ShellKind::PowerShell => {

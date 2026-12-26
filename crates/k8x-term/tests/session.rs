@@ -51,7 +51,9 @@ impl Scratch {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        Scratch(std::env::temp_dir().join(format!("k8x-term-{tag}-{}-{nanos}-{n}", std::process::id())))
+        let dir = std::env::temp_dir().join(format!("k8x-term-{tag}-{}-{nanos}-{n}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        Scratch(dir)
     }
     pub fn path(&self) -> &Path {
         &self.0
