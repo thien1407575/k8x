@@ -1014,6 +1014,8 @@ fn parse(bytes: &[u8]) -> Option<Kubeconfig> {
         alias_limits: serde_saphyr::alias_limits! {
             max_total_replayed_events: 100_000,
         },
+        // Same as kube-client's parser: `insecure-skip-tls-verify: "true"` is a boolean.
+        coerce_quoted_scalars: true,
     };
     let docs: Vec<Kubeconfig> = serde_saphyr::from_multiple_with_options(&text, options).ok()?;
     let mut merged: Option<Kubeconfig> = None;

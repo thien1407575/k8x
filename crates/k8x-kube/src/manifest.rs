@@ -468,6 +468,10 @@ fn yaml_parse_error(err: serde_saphyr::Error) -> K8xError {
         serde_saphyr::Error::NonFiniteFloat { .. } => {
             format!("not valid YAML: number out of range (line {line}, column {column})")
         }
+        // An integer beyond i64/u64, refused by serde_json's `Value` (fixed text, no input).
+        serde_saphyr::Error::Message { msg, .. } if msg == "JSON number out of range" => {
+            format!("not valid YAML: number out of range (line {line}, column {column})")
+        }
         serde_saphyr::Error::DuplicateMappingKey { .. } => {
             format!("duplicate mapping key (line {line}, column {column})")
         }

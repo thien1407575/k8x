@@ -871,6 +871,27 @@ fn cs36_flags_insecure_tls_and_proxy_are_reported_and_need_trust() {
     );
 }
 
+/// serde-saphyr 3 rejects quoted booleans by default, while kube-client still reads
+/// them: such a file must load, and its TLS flag must still be seen.
+#[test]
+fn cs36_a_quoted_boolean_still_loads_and_is_flagged() {
+    let s = Scratch::new("quoted-bool");
+    let f = s.write(
+        "quoted.yaml",
+        &custom(
+            "q-ctx",
+            "cq",
+            "https://q.example.com:6443",
+            "uq",
+            "      insecure-skip-tls-verify: \"true\"\n",
+            "      token: TOKEN-MARKER-CS36\n",
+        ),
+    );
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(meta(&m, "q-ctx").flags, [ContextFlag::InsecureSkipTlsVerify]);
+    assert!(meta(&m, "q-ctx").needs_trust);
+}
+
 #[test]
 fn cs36_digest_is_the_sha256_of_the_bytes_read() {
     let s = Scratch::new("digest");
