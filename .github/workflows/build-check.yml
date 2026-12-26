@@ -32,7 +32,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, bundles: "nsis,msi" }
-          - { os: macos-14, bundles: "app,dmg" }
+          - { os: macos-15, bundles: "app,dmg" }
           - { os: ubuntu-22.04, bundles: "deb,rpm" }
     runs-on: ${{ matrix.os }}
     steps:
