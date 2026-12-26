@@ -377,11 +377,25 @@ mod unix_only {
         );
         let file = s.0.join("valid.bin");
         std::fs::write(&file, &content).expect("fixture");
-        let p = file.to_string_lossy().into_owned();
+        // A pty program named `bash` so shell integration (and its detection
+        // pump) is active; it just dumps the fixture bytes and exits.
+        let fake_bash = s.0.join("bash");
+        std::fs::write(&fake_bash, format!("#!/bin/sh\nexec cat '{}'\n", file.display()))
+            .expect("fake bash fixture");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake_bash, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod fake bash");
+        }
+        let shell = ShellCommand {
+            program: fake_bash,
+            args: Vec::new(),
+            cwd: None,
+        };
         let detect = DetectOptions::from_validated(NONCE).expect("valid nonce");
         let (sink, rx) = sink();
         r.mgr
-            .open_detected(&kc(), spec(script("", &format!("cat '{p}'"))), detect, sink)
+            .open_detected(&kc(), spec(shell), detect, sink)
             .expect("opens");
         let events = collect_until(&rx, Duration::from_secs(15), has_exit);
         assert!(has_exit(&events));
