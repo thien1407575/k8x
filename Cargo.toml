@@ -32,7 +32,7 @@ futures = "0.3"
 http-body = "1.0"
 # CS-09b: YAML text for the manifest editor (maintainer-approved 2026-11-14, DECISIONS #39).
 # Already in Cargo.lock transitively (kube-client) — direct use only, no new crate.
-serde-saphyr = "2.1.1"
+serde-saphyr = "3.1.0"
 # CS-30 30-2b: OS CSPRNG for per-session terminal-detection nonces (G1 M3;
 # maintainer-approved 2026-11-20, tasks.md Q2 RULING). Already in Cargo.lock
 # transitively (rand 0.10 / uuid) — direct use only, no new crate, no lockfile
